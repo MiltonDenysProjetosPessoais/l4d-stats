@@ -4,6 +4,10 @@ Aplicação React/Vite para avaliar jogadores e balancear times. O cadastro exig
 usuário, senha de pelo menos 6 caracteres e um e-mail único confirmado. Não há
 recuperação automática de senha.
 
+A página inicial apresenta atalhos públicos para ranking, jogadores e relatos;
+balanceamento e comentários também ficam disponíveis. Para votar, comentar ou
+registrar relatos é necessário entrar na conta.
+
 ## Desenvolvimento
 
 1. Use uma branch de teste do Neon. Ela pode conter uma cópia dos dados da
@@ -23,9 +27,20 @@ Administradores não aparecem como jogadores, não votam e não podem ser votado
 Os votos anteriores à promoção ficam ocultos enquanto a conta for administradora,
 sem serem apagados.
 
+Jogadores autenticados podem adicionar, trocar ou remover uma foto de perfil
+pública pelo botão "Minha foto". São aceitos arquivos JPG, PNG ou WebP de até
+3 MB; a imagem é recortada, reduzida e armazenada no banco sem metadados. Sem
+foto, o ranking exibe a inicial do nome. Administradores podem adicionar,
+trocar ou remover fotos dos jogadores na área administrativa.
+
 A seção geral de comentários é pública para leitura; apenas contas autenticadas
 podem publicar. Comentários de administradores aparecem como "Administrador".
 Se uma conta for excluída, seus comentários permanecem sem identificar o autor.
+
+Relatos da comunidade são públicos, mas indicam apenas suspeitas não verificadas.
+Contas autenticadas podem registrar um relato por SteamID64 (17 dígitos) e votar
+uma vez em cada relato. Autores e votantes não são exibidos publicamente, mas
+suas contas ficam registradas no banco; administradores podem excluir relatos.
 
 O cadastro só é concluído após informar o código enviado por e-mail, válido por
 15 minutos. Cada endereço pode ser usado por uma conta. Todas as contas com

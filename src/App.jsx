@@ -3,8 +3,32 @@ import "./App.css";
 import Login from "./Login";
 import AdminPanel from "./AdminPanel";
 import Comments from "./Comments";
+import Reports from "./Reports";
+import Home from "./Home";
+import Avatar from "./Avatar";
+import AvatarSettings from "./AvatarSettings";
 
 const STATS = ["mira", "cover", "comunicacao", "infectado", "nocao"];
+const STAT_LABELS = {
+  mira: "Mira",
+  cover: "Cover",
+  comunicacao: "Comunicação",
+  infectado: "Infectado",
+  nocao: "Noção",
+};
+const SECTIONS = [
+  ["ranking", "Ranking"],
+  ["jogadores", "Jogadores"],
+  ["relatos", "Relatos"],
+  ["estatisticas", "Estatísticas"],
+  ["balanceamento", "Balanceamento"],
+  ["comentarios", "Comentários"],
+];
+
+function currentSection() {
+  const hash = window.location.hash.slice(1);
+  return SECTIONS.some(([id]) => id === hash) ? hash : "inicio";
+}
 
 function balanceTeams(selectedPlayers) {
   // Ordena por overall decrescente
@@ -62,8 +86,11 @@ function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [showLogin, setShowLogin] = useState(false);
   const [showAdmin, setShowAdmin] = useState(false);
+  const [showAvatarSettings, setShowAvatarSettings] = useState(false);
+  const [avatarRevision, setAvatarRevision] = useState(0);
   const [loadError, setLoadError] = useState("");
   const [selectedForBalance, setSelectedForBalance] = useState([]);
+  const [section, setSection] = useState(currentSection);
 
   async function loadPlayers() {
     const response = await fetch("/api/player");
@@ -76,6 +103,15 @@ function App() {
     if (!response.ok) throw new Error("Não foi possível carregar os votos.");
     setVotes(await response.json());
   }
+
+  useEffect(() => {
+    function onHashChange() {
+      setSection(currentSection());
+      window.scrollTo(0, 0);
+    }
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
 
   useEffect(() => {
     Promise.all([loadPlayers(), loadVotes()])
@@ -108,6 +144,7 @@ function App() {
       if (!response.ok) throw new Error("Não foi possível sair.");
       setUser(null);
       setShowAdmin(false);
+      setShowAvatarSettings(false);
     } catch (error) {
       setLoadError(error.message);
     }
@@ -247,7 +284,7 @@ function App() {
     <div className="dashboard">
       {/* header */}
       <div className="header">
-        <h1>⚔️ L4D Stats Portal</h1>
+        <a className="site-brand" href="#" aria-label="L4D Stats, início"><span aria-hidden="true">4</span> L4D <b>Stats</b></a>
         {!authLoading && !user && (
           <button
             type="button"
@@ -262,6 +299,9 @@ function App() {
         {user && (
           <div className="header-account">
             <span>Bem-vindo, <b>{user.username}</b>!</span>
+            <button type="button" className="btn-secondary" aria-expanded={showAvatarSettings} aria-controls="avatar-panel" onClick={() => setShowAvatarSettings((visible) => !visible)}>
+              Minha foto
+            </button>
             {user.isAdmin && (
               <button type="button" className="btn-secondary" aria-expanded={showAdmin} aria-controls="admin-panel" onClick={() => setShowAdmin((visible) => !visible)}>
                 Administração
@@ -277,20 +317,36 @@ function App() {
           <Login onLogin={handleLogin} />
         </div>
       )}
+      {user && showAvatarSettings && (
+        <div id="avatar-panel">
+          <AvatarSettings user={user} revision={avatarRevision} onChange={() => setAvatarRevision((value) => value + 1)} />
+        </div>
+      )}
       {user?.isAdmin && (
         <div id="admin-panel" hidden={!showAdmin}>
-          <AdminPanel players={players} userId={user.id} onPlayerDeleted={handlePlayerDeleted} onPlayerRenamed={handlePlayerRenamed} />
+          <AdminPanel players={players} userId={user.id} onPlayerDeleted={handlePlayerDeleted} onPlayerRenamed={handlePlayerRenamed} avatarRevision={avatarRevision} onAvatarChanged={() => setAvatarRevision((value) => value + 1)} />
         </div>
+      )}
+      {section !== "inicio" && (
+        <nav className="site-nav" aria-label="Seções do site">
+          <a href="#">Início</a>
+          {SECTIONS.map(([id, label]) => (
+            <a key={id} href={`#${id}`} aria-current={section === id ? "page" : undefined}>{label}</a>
+          ))}
+        </nav>
       )}
 
       {/* AVISO SE NÃO HÁ JOGADORES */}
-      {players.length === 0 && (
+      {section !== "inicio" && section !== "estatisticas" && players.length === 0 && (
         <div style={{ color: '#ffb300', textAlign: 'center', margin: '20px 0', fontWeight: 'bold', fontSize: '1.1rem' }}>
           Nenhum jogador cadastrado no sistema. Cadastre pelo menos um jogador para começar!
         </div>
       )}
 
+      {section === "inicio" && <Home user={user} />}
+
       {/* Balanceamento de times */}
+      {section === "balanceamento" && (
       <div className="balance-section">
         <h2>⚖️ Balanceamento de Times</h2>
         <div className="balance-select">
@@ -367,67 +423,95 @@ function App() {
           </div>
         )}
       </div>
+      )}
 
-      {/* NOVO: ranking acima dos nomes */}
-      <div className="ranking-topbar">
-        <h2>🏆 Ranking</h2>
+      {section === "estatisticas" && (
+        <section className="ranking-page" aria-labelledby="statistics-title">
+          <div className="ranking-page-heading">
+            <div className="ranking-heading-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 20h16M6 17v-5m6 5V6m6 11V9" />
+              </svg>
+            </div>
+            <div>
+              <p className="ranking-eyebrow">COMUNIDADE</p>
+              <h1 id="statistics-title">Estatísticas</h1>
+              <p className="ranking-intro">Um espaço para acompanhar a comunidade.</p>
+            </div>
+          </div>
+          <div className="ranking-empty">
+            <strong>Estatísticas em breve</strong>
+            <p>Estamos preparando esta área para uma atualização futura.</p>
+            <a href="#">Voltar ao início <span aria-hidden="true">→</span></a>
+          </div>
+        </section>
+      )}
+
+      {section === "ranking" && (
+      <section className="ranking-page" aria-labelledby="ranking-title">
+        <div className="ranking-page-heading">
+          <div className="ranking-heading-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M8 21h8m-4-4v4M7 4h10v5a5 5 0 0 1-10 0V4ZM7 6H4v2a4 4 0 0 0 4 4m9-6h3v2a4 4 0 0 1-4 4" />
+            </svg>
+          </div>
+          <div>
+            <p className="ranking-eyebrow">AVALIAÇÕES DA COMUNIDADE</p>
+            <h1 id="ranking-title">Ranking de jogadores</h1>
+            <p className="ranking-intro">Conheça os jogadores e suas avaliações da comunidade.</p>
+          </div>
+        </div>
         {ranking.length === 0 ? (
-          <p style={{ textAlign: "center", color: "#888", fontSize: "0.9rem" }}>
-            Nenhum voto registrado ainda.
-          </p>
+          <div className="ranking-empty">
+            <strong>O ranking começa com a comunidade.</strong>
+            <p>Ainda não há votos registrados. Explore os jogadores para fazer a primeira avaliação.</p>
+            <a href="#jogadores">Ver jogadores <span aria-hidden="true">→</span></a>
+          </div>
         ) : (
-          <div className="ranking-list ranking-list-topbar">
+          <div className="ranking-cards">
             {ranking.map((p, index) => {
-              let medalClass = "medal-default";
-              let medalEmoji = "•";
-              if (index === 0) {
-                medalClass = "medal-gold";
-                medalEmoji = "🥇";
-              } else if (index === 1) {
-                medalClass = "medal-silver";
-                medalEmoji = "🥈";
-              } else if (index === 2) {
-                medalClass = "medal-bronze";
-                medalEmoji = "🥉";
-              }
               return (
-                <div
-                  key={p.name}
-                  className={`ranking-item ${medalClass}`}
-                  style={{ minWidth: 180 }}
-                >
-                  <div className="ranking-position">{medalEmoji}</div>
-                  <div className="ranking-info">
-                    <div className="ranking-name">
-                      #{index + 1} {p.name}
+                <article key={p.id} className={`ranking-card ${index === 0 ? "ranking-card-leading" : ""}`}>
+                  <div className="ranking-card-top">
+                    <span className="ranking-place">#{index + 1}</span>
+                    <span className="ranking-card-caption">{index === 0 ? "EM DESTAQUE" : "RANKING"}</span>
+                  </div>
+                  <div className="ranking-player">
+                    <Avatar key={`${p.id}-${avatarRevision}`} id={p.id} name={p.name} revision={avatarRevision} />
+                    <div className="ranking-player-info">
+                      <h2>{p.name}</h2>
+                      <p>{p.votesCount} {p.votesCount === 1 ? "avaliação" : "avaliações"}</p>
                     </div>
-                    <div className="ranking-stats">
-                      <span>
-                        Mira - {p.averages.mira?.toFixed(2) ?? "-"}
-                      </span>
-                      <span>
-                        Cover - {p.averages.cover?.toFixed(2) ?? "-"}
-                      </span>
-                      <span>
-                        Comunicacao - {p.averages.comunicacao?.toFixed(2) ?? "-"}
-                      </span>
-                      <span>
-                        Infectado - {p.averages.infectado?.toFixed(2) ?? "-"}
-                      </span>
-                      <span>
-                        Nocao - {p.averages.nocao?.toFixed(2) ?? "-"}
-                      </span>
+                    <div className="ranking-overall">
+                      <span>OVERALL</span>
+                      <strong>{p.overall.toFixed(1)}<small> / 5</small></strong>
                     </div>
                   </div>
-                  <div className="ranking-score">{p.overall.toFixed(1)}</div>
-                </div>
+                  <div className="ranking-attributes">
+                    <div className="ranking-attributes-title">ATRIBUTOS <span>MÉDIA</span></div>
+                    {STATS.map((stat) => (
+                      <div className="ranking-attribute" key={stat}>
+                        <div className="ranking-attribute-label">
+                          <span>{STAT_LABELS[stat]}</span>
+                          <strong>{p.averages[stat].toFixed(2)}</strong>
+                        </div>
+                        <div className="ranking-attribute-track" aria-hidden="true">
+                          <div style={{ width: `${Math.min(100, Math.max(0, p.averages[stat] * 20))}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </article>
               );
             })}
           </div>
         )}
-      </div>
+      </section>
+      )}
 
       {/* layout principal */}
+      {section === "jogadores" && (
+      <>
       <div className="main-content">
         {/* coluna esquerda - seleção de jogadores + estatísticas */}
         <div className="left-panel">
@@ -538,8 +622,6 @@ function App() {
         </div>
       </div>
 
-      <Comments user={user} authLoading={authLoading} />
-
       {/* Log de quem já votou (admin ou todos) */}
       <div className="vote-log">
         <h3>Log de Votantes</h3>
@@ -555,6 +637,10 @@ function App() {
           })}
         </ul>
       </div>
+      </>
+      )}
+      {section === "relatos" && <Reports user={user} authLoading={authLoading} />}
+      {section === "comentarios" && <Comments user={user} authLoading={authLoading} />}
     </div>
   );
 }

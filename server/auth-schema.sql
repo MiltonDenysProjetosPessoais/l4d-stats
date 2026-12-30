@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS auth_users (
 
 ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS email text;
 ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz;
+ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS avatar_data bytea;
 CREATE UNIQUE INDEX IF NOT EXISTS auth_users_email_unique
   ON auth_users (lower(email)) WHERE email IS NOT NULL;
 
@@ -17,6 +18,22 @@ CREATE TABLE IF NOT EXISTS comments (
   author_id text REFERENCES auth_users(id) ON DELETE SET NULL,
   content text NOT NULL CHECK (char_length(content) BETWEEN 1 AND 1000),
   created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS community_reports (
+  id bigserial PRIMARY KEY,
+  steam_id varchar(17) NOT NULL UNIQUE CHECK (steam_id ~ '^[0-9]{17}$'),
+  player_name varchar(80) NOT NULL CHECK (char_length(btrim(player_name)) > 0),
+  description varchar(1000) NOT NULL CHECK (char_length(btrim(description)) > 0),
+  author_id text REFERENCES auth_users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS community_report_votes (
+  report_id bigint NOT NULL REFERENCES community_reports(id) ON DELETE CASCADE,
+  voter_id text NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+  choice text NOT NULL CHECK (choice IN ('support', 'contest')),
+  PRIMARY KEY (report_id, voter_id)
 );
 
 CREATE TABLE IF NOT EXISTS auth_pending_registrations (

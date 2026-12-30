@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
         async configureServer(server) {
           const { default: app } = await import('./server/app.js')
           server.middlewares.use((req, res, next) => {
-            if (/^\/api\/(auth|comments|player|vote)(\?|$)/.test(req.url)) return app(req, res, next)
+            if (/^\/api\/(auth|avatar|comments|player|reports|vote)(\?|$)/.test(req.url)) return app(req, res, next)
             next()
           })
         },

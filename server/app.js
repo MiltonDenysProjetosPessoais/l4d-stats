@@ -7,6 +7,7 @@ import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import bcrypt from "bcryptjs";
 import { rateLimit } from "express-rate-limit";
+import sharp from "sharp";
 import { pool } from "./db.js";
 import { PostgresRateLimitStore } from "./rate-limit-store.js";
 import { deletePlayer } from "./delete-player.js";
@@ -111,6 +112,22 @@ const commentLimit = rateLimit({
   store: new PostgresRateLimitStore("comment-ip", secret),
   message: { error: "Muitos comentários. Tente novamente mais tarde." },
 });
+const reportLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  store: new PostgresRateLimitStore("report-ip", secret),
+  message: { error: "Muitas ações. Tente novamente mais tarde." },
+});
+const avatarLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  store: new PostgresRateLimitStore("avatar-ip", secret),
+  message: { error: "Muitas alterações de foto. Tente novamente mais tarde." },
+});
 
 function passwordValid(password) {
   return typeof password === "string" && password.length >= 6 && Buffer.byteLength(password, "utf8") <= 72;
@@ -124,6 +141,10 @@ function requireUser(req, res, next) {
 function requireAdmin(req, res, next) {
   if (!req.user?.isAdmin) return res.status(403).json({ error: "Acesso restrito ao administrador." });
   next();
+}
+
+function validAccountId(id) {
+  return typeof id === "string" && id.length > 0 && id.length <= 100 && !id.includes("\0");
 }
 
 function logIn(req, user) {
@@ -268,6 +289,131 @@ app.delete("/api/comments", requireUser, requireAdmin, async (req, res) => {
   return res.json({ message: "Comentário excluído." });
 });
 
+app.get("/api/reports", async (req, res) => {
+  const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
+  const before = req.query.before;
+  if (search.length > 80 || search.includes("\0") || (before !== undefined && !validCommentId(before))) {
+    return res.status(400).json({ error: "Busca ou página inválida." });
+  }
+  const result = await pool.query(
+    `SELECT r.id::text, r.player_name AS "playerName", r.steam_id AS "steamId",
+       r.description, r.created_at AS "createdAt",
+       COUNT(v.voter_id) FILTER (WHERE v.choice = 'support')::int AS supports,
+       COUNT(v.voter_id) FILTER (WHERE v.choice = 'contest')::int AS contests,
+       MAX(v.choice) FILTER (WHERE v.voter_id = $3) AS "myVote"
+     FROM community_reports r LEFT JOIN community_report_votes v ON v.report_id = r.id
+     WHERE ($1::text = '' OR position(lower($1) in lower(r.player_name)) > 0 OR position($1 in r.steam_id) > 0)
+       AND ($2::bigint IS NULL OR r.id < $2::bigint)
+     GROUP BY r.id ORDER BY r.id DESC LIMIT 51`,
+    [search, before ?? null, req.user?.id ?? null],
+  );
+  return res.json({ reports: result.rows.slice(0, 50), hasMore: result.rows.length > 50 });
+});
+
+app.post("/api/reports", requireUser, reportLimit, async (req, res) => {
+  const playerName = typeof req.body?.playerName === "string" ? req.body.playerName.trim() : "";
+  const steamId = typeof req.body?.steamId === "string" ? req.body.steamId.trim() : "";
+  const description = typeof req.body?.description === "string" ? req.body.description.trim() : "";
+  if (!playerName || playerName.length > 80 || playerName.includes("\0") ||
+      !/^\d{17}$/.test(steamId) || !description || description.length > 1000 || description.includes("\0")) {
+    return res.status(400).json({ error: "Informe nome, SteamID64 de 17 dígitos e descrição de até 1000 caracteres." });
+  }
+  try {
+    const result = await pool.query(
+      `INSERT INTO community_reports (player_name, steam_id, description, author_id)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id::text, player_name AS "playerName", steam_id AS "steamId", description, created_at AS "createdAt"`,
+      [playerName, steamId, description, req.user.id],
+    );
+    return res.status(201).json({ ...result.rows[0], supports: 0, contests: 0, myVote: null });
+  } catch (error) {
+    if (error.code === "23505") return res.status(409).json({ error: "Já existe um relato para este Steam ID. Busque o relato existente para votar." });
+    throw error;
+  }
+});
+
+app.patch("/api/reports", requireUser, reportLimit, async (req, res) => {
+  const { id, choice } = req.body || {};
+  if (!validCommentId(id) || !["support", "contest"].includes(choice)) {
+    return res.status(400).json({ error: "Relato ou voto inválido." });
+  }
+  const result = await pool.query(
+    `INSERT INTO community_report_votes (report_id, voter_id, choice)
+     SELECT id, $2, $3 FROM community_reports WHERE id = $1::bigint
+     ON CONFLICT (report_id, voter_id) DO NOTHING RETURNING choice`,
+    [id, req.user.id, choice],
+  );
+  if (!result.rowCount) {
+    const exists = await pool.query("SELECT 1 FROM community_reports WHERE id = $1::bigint", [id]);
+    return exists.rowCount
+      ? res.status(409).json({ error: "Você já votou neste relato." })
+      : res.status(404).json({ error: "Relato não encontrado." });
+  }
+  return res.status(201).json({ choice });
+});
+
+app.delete("/api/reports", requireUser, requireAdmin, async (req, res) => {
+  const id = req.body?.id;
+  if (!validCommentId(id)) return res.status(400).json({ error: "Relato inválido." });
+  const result = await pool.query("DELETE FROM community_reports WHERE id = $1::bigint RETURNING id", [id]);
+  if (!result.rowCount) return res.status(404).json({ error: "Relato não encontrado." });
+  return res.json({ message: "Relato excluído." });
+});
+
+app.get("/api/avatar", async (req, res) => {
+  const id = typeof req.query.id === "string" ? req.query.id : "";
+  if (!validAccountId(id)) return res.status(400).json({ error: "Jogador inválido." });
+  const result = await pool.query(
+    `SELECT avatar_data FROM auth_users
+     WHERE id = $1 AND avatar_data IS NOT NULL
+       AND (id = $2 OR (is_admin = false AND EXISTS (SELECT 1 FROM players WHERE players.id = auth_users.id)))`,
+    [id, req.user?.id ?? null],
+  );
+  if (!result.rowCount) return res.status(404).json({ error: "Foto não encontrada." });
+  res.set({ "Content-Type": "image/webp", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
+  return res.send(result.rows[0].avatar_data);
+});
+
+app.post("/api/avatar", requireUser, (req, res, next) => {
+  const id = req.query.id === undefined ? req.user.id : req.query.id;
+  if (!validAccountId(id)) return res.status(400).json({ error: "Conta inválida." });
+  if (id !== req.user.id && !req.user.isAdmin) return res.status(403).json({ error: "Acesso restrito ao administrador." });
+  res.locals.avatarTargetId = id;
+  next();
+}, avatarLimit, express.raw({
+  type: "application/octet-stream",
+  limit: "3mb",
+  inflate: false,
+}), async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) {
+    return res.status(400).json({ error: "Envie uma imagem JPG, PNG ou WebP de até 3 MB." });
+  }
+  if (req.body.length > 3 * 1024 * 1024) return res.status(413).json({ error: "A imagem deve ter no máximo 3 MB." });
+  let avatar;
+  try {
+    const image = sharp(req.body, { limitInputPixels: 40000000, failOn: "warning" });
+    const metadata = await image.metadata();
+    if (!["jpeg", "png", "webp"].includes(metadata.format)) {
+      return res.status(400).json({ error: "O arquivo não corresponde a uma imagem JPG, PNG ou WebP válida." });
+    }
+    avatar = await image.rotate().resize(256, 256, { fit: "cover" }).webp({ quality: 82 }).toBuffer();
+  } catch {
+    return res.status(400).json({ error: "Imagem inválida ou grande demais para processar." });
+  }
+  const result = await pool.query("UPDATE auth_users SET avatar_data = $1 WHERE id = $2 RETURNING id", [avatar, res.locals.avatarTargetId]);
+  if (!result.rowCount) return res.status(404).json({ error: "Conta não encontrada." });
+  return res.json({ message: "Foto atualizada.", hasAvatar: true });
+});
+
+app.delete("/api/avatar", requireUser, avatarLimit, async (req, res) => {
+  const id = req.body?.id === undefined ? req.user.id : req.body.id;
+  if (!validAccountId(id)) return res.status(400).json({ error: "Conta inválida." });
+  if (id !== req.user.id && !req.user.isAdmin) return res.status(403).json({ error: "Acesso restrito ao administrador." });
+  const result = await pool.query("UPDATE auth_users SET avatar_data = NULL WHERE id = $1 RETURNING id", [id]);
+  if (!result.rowCount) return res.status(404).json({ error: "Conta não encontrada." });
+  return res.json({ message: "Foto removida.", hasAvatar: false });
+});
+
 app.get("/api/player", async (_req, res) => {
   const result = await pool.query(
     `SELECT players.id, players.name, players.created_at
@@ -378,7 +524,8 @@ app.delete("/api/vote", requireUser, requireAdmin, async (req, res) => {
   const result = await pool.query("DELETE FROM votes");
   return res.json({ message: "Todos os votos apagados.", deleted: result.rowCount });
 });
-app.use((error, _req, res, next) => {
+app.use((error, req, res, next) => {
+  if (req.path === "/api/avatar" && error.type === "entity.too.large") return res.status(413).json({ error: "A imagem deve ter no máximo 3 MB." });
   console.error("Erro na API:", error);
   if (res.headersSent) return next(error);
   return res.status(500).json({ error: "Erro interno. Tente novamente." });

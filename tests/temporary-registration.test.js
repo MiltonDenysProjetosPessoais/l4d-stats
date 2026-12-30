@@ -1,8 +1,10 @@
 import { strict as assert } from "node:assert";
+import { Buffer } from "node:buffer";
 import { createServer } from "node:http";
 import process from "node:process";
 import test from "node:test";
 import pg from "pg";
+import sharp from "sharp";
 import { emailService } from "../server/email.js";
 import { beginRegistration, confirmRegistration, notifyNewPlayer } from "../server/registration.js";
 
@@ -27,7 +29,7 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     await client.query(`CREATE TEMP TABLE auth_users (
       id text PRIMARY KEY, username text UNIQUE NOT NULL, password_hash text NOT NULL,
       email text, email_verified_at timestamptz, email_notifications boolean NOT NULL DEFAULT false,
-      is_admin boolean NOT NULL DEFAULT false
+      is_admin boolean NOT NULL DEFAULT false, avatar_data bytea
     )`);
     await client.query("CREATE UNIQUE INDEX temp_test_email_unique ON auth_users (lower(email)) WHERE email IS NOT NULL");
     await client.query("CREATE TEMP TABLE players (id text PRIMARY KEY, name text NOT NULL UNIQUE, created_at timestamptz)");
@@ -40,6 +42,16 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
       id bigserial PRIMARY KEY, author_id text REFERENCES auth_users(id) ON DELETE SET NULL,
       content text NOT NULL CHECK (char_length(content) BETWEEN 1 AND 1000),
       created_at timestamptz NOT NULL DEFAULT now()
+    )`);
+    await client.query(`CREATE TEMP TABLE community_reports (
+      id bigserial PRIMARY KEY, steam_id varchar(17) NOT NULL UNIQUE,
+      player_name varchar(80) NOT NULL, description varchar(1000) NOT NULL,
+      author_id text REFERENCES auth_users(id) ON DELETE SET NULL, created_at timestamptz NOT NULL DEFAULT now()
+    )`);
+    await client.query(`CREATE TEMP TABLE community_report_votes (
+      report_id bigint NOT NULL REFERENCES community_reports(id) ON DELETE CASCADE,
+      voter_id text NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+      choice text NOT NULL CHECK (choice IN ('support', 'contest')), PRIMARY KEY (report_id, voter_id)
     )`);
     await client.query(`CREATE TEMP TABLE auth_pending_registrations (
       id text PRIMARY KEY, username text NOT NULL UNIQUE, email text NOT NULL UNIQUE,
@@ -126,6 +138,43 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     assert.equal(login.status, 200);
     const playerCookie = login.headers.get("set-cookie")?.split(";")[0];
     assert.ok(playerCookie);
+    const png = await sharp({
+      create: { width: 300, height: 200, channels: 3, background: "#ff0000" },
+    }).png().withMetadata().toBuffer();
+    const avatarUpload = (data, sessionCookie = playerCookie, contentType = "application/octet-stream", id) => fetch(`${base}/api/avatar${id === undefined ? "" : `?id=${encodeURIComponent(id)}`}`, {
+      method: "POST",
+      headers: { Origin: headers.Origin, "Content-Type": contentType, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
+      body: data,
+    });
+    const avatarDelete = (id, sessionCookie = playerCookie) => fetch(`${base}/api/avatar`, {
+      method: "DELETE", headers: { ...headers, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
+      body: JSON.stringify(id ? { id } : {}),
+    });
+    const avatarUrl = `${base}/api/avatar?id=${encodeURIComponent(first.user.id)}`;
+    assert.equal((await fetch(avatarUrl)).status, 404);
+    assert.equal((await avatarUpload(png, "")).status, 401);
+    assert.equal((await avatarUpload(png, "", "application/octet-stream", second.user.id)).status, 401);
+    assert.equal((await avatarUpload(png, playerCookie, "application/octet-stream", second.user.id)).status, 403);
+    assert.equal((await fetch(`${base}/api/avatar?id=${encodeURIComponent(second.user.id)}`)).status, 404);
+    assert.equal((await avatarUpload(png, playerCookie, "application/octet-stream", "\0")).status, 400);
+    assert.equal((await avatarUpload(Buffer.from("not an image"))).status, 400);
+    const gif = await sharp(png).gif().toBuffer();
+    assert.equal((await avatarUpload(gif)).status, 400);
+    assert.equal((await avatarUpload(png, playerCookie, "text/plain")).status, 400);
+    assert.equal((await avatarUpload(Buffer.alloc(3 * 1024 * 1024 + 1))).status, 413);
+    assert.equal((await avatarUpload(png)).status, 200);
+    const imageResponse = await fetch(avatarUrl);
+    assert.equal(imageResponse.status, 200);
+    assert.equal(imageResponse.headers.get("content-type"), "image/webp");
+    const imageMetadata = await sharp(Buffer.from(await imageResponse.arrayBuffer())).metadata();
+    assert.equal(imageMetadata.width, 256);
+    assert.equal(imageMetadata.height, 256);
+    assert.equal(imageMetadata.exif, undefined);
+    assert.equal((await avatarDelete(first.user.id, cookie)).status, 403);
+    assert.equal((await avatarDelete(null, "")).status, 401);
+    assert.equal((await avatarDelete()).status, 200);
+    assert.equal((await fetch(avatarUrl)).status, 404);
+    assert.equal((await avatarUpload(png)).status, 200);
     const posted = await commentRequest({ content: "  Olá a todos!  ", author: "falso" });
     assert.equal(posted.status, 201);
     const comment = await posted.json();
@@ -139,6 +188,17 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     assert.equal((await fetch(`${base}/api/comments?before=9999999999999999999`)).status, 400);
 
     await client.query("UPDATE auth_users SET is_admin = true WHERE username = $1", ["terceiro"]);
+    assert.equal((await avatarDelete(first.user.id, cookie)).status, 200);
+    assert.equal((await fetch(avatarUrl)).status, 404);
+    assert.equal((await avatarUpload(png, cookie, "application/octet-stream", first.user.id)).status, 200);
+    assert.equal((await fetch(avatarUrl)).status, 200);
+    assert.equal((await avatarUpload(png, cookie, "application/octet-stream", "conta-inexistente")).status, 404);
+    assert.equal((await avatarDelete(first.user.id, cookie)).status, 200);
+    assert.equal((await avatarUpload(png, cookie)).status, 200);
+    const adminId = (await client.query("SELECT id FROM auth_users WHERE username = $1", ["terceiro"])).rows[0].id;
+    const adminAvatarUrl = `${base}/api/avatar?id=${encodeURIComponent(adminId)}`;
+    assert.equal((await fetch(adminAvatarUrl)).status, 404);
+    assert.equal((await fetch(adminAvatarUrl, { headers: { Cookie: cookie } })).status, 200);
     assert.equal((await (await fetch(`${base}/api/comments`)).json()).comments[0].author, "Administrador");
     const deleteComment = (sessionCookie) => fetch(`${base}/api/comments`, {
       method: "DELETE", headers: { ...headers, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
@@ -155,6 +215,34 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     });
     assert.equal(deleteAdminComment.status, 200);
     assert.equal((await deleteAdminComment.json()).message, "Comentário excluído.");
+
+    const reportRequest = (method, body, sessionCookie = playerCookie) => fetch(`${base}/api/reports`, {
+      method, headers: { ...headers, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
+      body: JSON.stringify(body),
+    });
+    const reportBody = { playerName: "Exemplo", steamId: "76561198000000000", description: "Suspeita em partida" };
+    assert.equal((await reportRequest("POST", reportBody, "")).status, 401);
+    assert.equal((await reportRequest("POST", { ...reportBody, steamId: "123" })).status, 400);
+    const createdReport = await reportRequest("POST", reportBody);
+    assert.equal(createdReport.status, 201);
+    const report = await createdReport.json();
+    assert.equal((await reportRequest("POST", reportBody)).status, 409);
+    assert.equal((await reportRequest("PATCH", { id: report.id, choice: "support" }, "")).status, 401);
+    assert.equal((await reportRequest("PATCH", { id: report.id, choice: "support" })).status, 201);
+    assert.equal((await reportRequest("PATCH", { id: report.id, choice: "contest" })).status, 409);
+    assert.equal((await reportRequest("PATCH", { id: report.id, choice: "contest" }, cookie)).status, 201);
+    const reportPage = await (await fetch(`${base}/api/reports?search=exemplo`)).json();
+    assert.equal(reportPage.reports.length, 1);
+    assert.equal(reportPage.reports[0].supports, 1);
+    assert.equal(reportPage.reports[0].contests, 1);
+    assert.equal(reportPage.reports[0].myVote, null);
+    assert.equal("author_id" in reportPage.reports[0], false);
+    assert.equal("voter_id" in reportPage.reports[0], false);
+    const ownReports = await (await fetch(`${base}/api/reports`, { headers: { Cookie: playerCookie } })).json();
+    assert.equal(ownReports.reports[0].myVote, "support");
+    assert.equal((await reportRequest("DELETE", { id: report.id }, playerCookie)).status, 403);
+    assert.equal((await reportRequest("DELETE", { id: report.id }, cookie)).status, 200);
+    assert.equal((await client.query("SELECT count(*)::int AS n FROM community_report_votes")).rows[0].n, 0);
 
     await client.query(
       "INSERT INTO votes (voter, voter_name, player) VALUES ($1, $2, $3), ($4, $3, $2)",

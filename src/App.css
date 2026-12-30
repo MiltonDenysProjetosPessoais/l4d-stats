@@ -29,6 +29,105 @@
   flex-shrink: 0;
 }
 
+.header .header-login {
+  width: auto;
+  margin: 0 0 0 auto;
+  padding: 10px 24px;
+  flex-shrink: 0;
+}
+
+.header-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+  color: #b6aaff;
+  font-size: 1.2rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.header-account span {
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.header-account button {
+  flex-shrink: 0;
+}
+
+.auth-card {
+  width: min(100%, 440px);
+  margin: 0 auto 20px;
+}
+
+.auth-form {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.auth-form label {
+  display: grid;
+  gap: 5px;
+}
+
+.auth-form input {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid rgba(102, 126, 234, 0.4);
+  border-radius: 6px;
+  background: #1a1a2e;
+  color: #fff;
+}
+
+.auth-form .notification-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.auth-form .notification-choice input {
+  width: auto;
+  margin-top: 4px;
+}
+
+.auth-error {
+  color: #ff9a9a;
+  text-align: center;
+}
+
+.admin-panel {
+  display: grid;
+  gap: 16px;
+  width: min(100%, 700px);
+  margin: 0 auto 20px;
+}
+
+.admin-panel .auth-card {
+  margin-bottom: 0;
+}
+
+.admin-player-list {
+  list-style: none;
+  padding: 0;
+}
+
+.admin-player-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.admin-player-list span {
+  overflow-wrap: anywhere;
+}
+
 .header-right {
   display: flex;
   align-items: center;
@@ -475,9 +574,9 @@ button {
   }
 
   .header {
-    flex-direction: column;
+    flex-direction: row;
     gap: 10px;
-    align-items: stretch;
+    align-items: center;
   }
 
   .header h1 {
@@ -496,7 +595,7 @@ button {
   }
 
   .header {
-    flex-direction: column;
+    flex-direction: row;
     gap: 12px;
     margin-bottom: 15px;
   }
@@ -645,7 +744,7 @@ button {
   .header {
     margin-bottom: 12px;
     padding-bottom: 10px;
-    flex-direction: column;
+    flex-direction: row;
     gap: 8px;
   }
 

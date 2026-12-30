@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import "./App.css";
-import { mockPlayers } from "./mockData";
+import Login from "./Login";
+import AdminPanel from "./AdminPanel";
 
 const STATS = ["mira", "cover", "comunicacao", "infectado", "nocao"];
 
@@ -56,54 +57,88 @@ function App() {
     nocao: 3,
   });
   const [loading, setLoading] = useState(true);
-  // Novo: cada visitante é identificado por um id único no navegador
-  const [visitorId, setVisitorId] = useState(null);
-  const [visitorName, setVisitorName] = useState("");
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [showLogin, setShowLogin] = useState(false);
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [selectedForBalance, setSelectedForBalance] = useState([]);
 
+  async function loadPlayers() {
+    const response = await fetch("/api/player");
+    if (!response.ok) throw new Error("Não foi possível carregar os jogadores.");
+    setPlayers(await response.json());
+  }
+
+  async function loadVotes() {
+    const response = await fetch("/api/vote");
+    if (!response.ok) throw new Error("Não foi possível carregar os votos.");
+    setVotes(await response.json());
+  }
+
   useEffect(() => {
-    // Busca jogadores reais do backend (agora em /api/player)
-    fetch("/api/player")
-      .then((r) => r.json())
-      .then((data) => {
-        if (Array.isArray(data)) {
-          const players = data
-            .map((p) => ({
-              name: p.name || p.id || "",
-              ...p,
-            }))
-            .filter((p) => p.name);
-          setPlayers(players);
-        } else {
-          setPlayers([]);
-        }
-        setLoading(false);
+    Promise.all([loadPlayers(), loadVotes()])
+      .catch((error) => setLoadError(error.message))
+      .finally(() => setLoading(false));
+    fetch("/api/auth")
+      .then((response) => {
+        if (!response.ok) throw new Error("Não foi possível verificar a sessão.");
+        return response.json();
       })
-      .catch(() => setLoading(false));
+      .then((data) => setUser(data.user))
+      .catch((error) => setLoadError(error.message))
+      .finally(() => setAuthLoading(false));
   }, []);
 
-  useEffect(() => {
-    fetch("/api/vote")
-      .then((r) => r.json())
-      .then((data) => setVotes(Array.isArray(data) ? data : []))
-      .catch(() => setVotes([]));
-  }, []);
+  async function handleLogin(newUser, warning) {
+    setUser(newUser);
+    setShowLogin(false);
+    setLoadError(warning || "");
+    try {
+      await loadPlayers();
+    } catch (error) {
+      setLoadError(error.message);
+    }
+  }
 
-  // Pergunta o nome do visitante se não estiver salvo
-  useEffect(() => {
-    let id = localStorage.getItem("visitorId");
-    if (!id) {
-      id = `visitor_${Math.random().toString(36).slice(2, 12)}`;
-      localStorage.setItem("visitorId", id);
+  async function logout() {
+    try {
+      const response = await fetch("/api/auth?action=logout", { method: "POST" });
+      if (!response.ok) throw new Error("Não foi possível sair.");
+      setUser(null);
+      setShowAdmin(false);
+    } catch (error) {
+      setLoadError(error.message);
     }
-    setVisitorId(id);
-    let name = localStorage.getItem("visitorName") || "";
-    if (!name) {
-      name = prompt("Qual seu nome? (será exibido no log de votos)") || "Anônimo";
-      localStorage.setItem("visitorName", name);
+  }
+
+  async function toggleNotifications() {
+    try {
+      const response = await fetch("/api/auth?action=notification-preference", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !user.emailNotifications }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Não foi possível alterar os avisos.");
+      setUser((current) => current ? { ...current, emailNotifications: result.emailNotifications } : current);
+      setLoadError("");
+    } catch (error) {
+      setLoadError(error.message);
     }
-    setVisitorName(name);
-  }, []);
+  }
+
+  async function handlePlayerDeleted(player) {
+    setPlayers((current) => current.filter((entry) => entry.id !== player.id));
+    setVotes((current) => current.filter((vote) => vote.voter !== player.id && vote.player !== player.name));
+    setSelectedName((current) => current === player.name ? null : current);
+    setSelectedForBalance((current) => current.filter((name) => name !== player.name));
+    try {
+      await Promise.all([loadPlayers(), loadVotes()]);
+    } catch (error) {
+      setLoadError(error.message);
+    }
+  }
 
   const otherPlayers = players;
   const selectedPlayer = otherPlayers.find((p) => p.name === selectedName);
@@ -112,7 +147,7 @@ function App() {
     : [];
   // Só mostra o selo se o visitante já votou naquele player
   const votedNames = new Set(
-    votes.filter((v) => v.voter === visitorId).map((v) => v.player)
+    votes.filter((v) => user && v.voter === user.id).map((v) => v.player)
   );
 
   function getPlayerStats(playerName, allVotes) {
@@ -148,17 +183,14 @@ function App() {
 
   // Só permite votar se ainda não votou nesse jogador
   const alreadyVoted = selectedPlayer && votes.some(
-    (v) => v.voter === visitorId && v.player === selectedPlayer.name
+    (v) => user && v.voter === user.id && v.player === selectedPlayer.name
   );
 
   const addVote = async () => {
-    if (!selectedPlayer || !visitorId || alreadyVoted) return;
+    if (!selectedPlayer || !user || user.isAdmin || alreadyVoted) return;
     const voteData = {
-      voter: visitorId,
-      voterName: visitorName,
       player: selectedPlayer.name,
       ...vote,
-      createdAt: new Date().toISOString(),
     };
     try {
       const res = await fetch("/api/vote", {
@@ -171,12 +203,7 @@ function App() {
         alert(err.error || "Erro ao votar");
         return;
       }
-      // Recarrega votos do backend
-      fetch("/api/vote")
-        .then((r) => r.json())
-        .then((data) => {
-          setVotes(data);
-        });
+      await loadVotes();
       alert("Voto enviado!");
     } catch (e) {
       alert("Erro ao votar: " + e.message);
@@ -220,13 +247,45 @@ function App() {
       {/* header */}
       <div className="header">
         <h1>⚔️ L4D Stats Portal</h1>
-      </div>
-      {/* Boas-vindas */}
-      <div className="welcome-message" style={{textAlign: "center", margin: "10px 0", fontSize: "1.2rem", color: "#b6aaff"}}>
-        {visitorName && (
-          <>Bem-vindo, <b>{visitorName}</b>!</>
+        {!authLoading && !user && (
+          <button
+            type="button"
+            className="btn-primary header-login"
+            aria-expanded={showLogin}
+            aria-controls="login-panel"
+            onClick={() => setShowLogin((visible) => !visible)}
+          >
+            Login
+          </button>
+        )}
+        {user && (
+          <div className="header-account">
+            <span>Bem-vindo, <b>{user.username}</b>!</span>
+            {user.emailVerified && (
+              <button type="button" className="btn-secondary" aria-pressed={user.emailNotifications} onClick={toggleNotifications}>
+                Avisos: {user.emailNotifications ? "ativados" : "desativados"}
+              </button>
+            )}
+            {user.isAdmin && (
+              <button type="button" className="btn-secondary" aria-expanded={showAdmin} aria-controls="admin-panel" onClick={() => setShowAdmin((visible) => !visible)}>
+                Administração
+              </button>
+            )}
+            <button type="button" className="btn-secondary" onClick={logout}>Sair</button>
+          </div>
         )}
       </div>
+      {loadError && <p className="auth-error" role="alert">{loadError}</p>}
+      {!authLoading && !user && (
+        <div id="login-panel" hidden={!showLogin}>
+          <Login onLogin={handleLogin} />
+        </div>
+      )}
+      {user?.isAdmin && (
+        <div id="admin-panel" hidden={!showAdmin}>
+          <AdminPanel players={players} userId={user.id} onPlayerDeleted={handlePlayerDeleted} />
+        </div>
+      )}
 
       {/* AVISO SE NÃO HÁ JOGADORES */}
       {players.length === 0 && (
@@ -475,8 +534,8 @@ function App() {
                   </div>
                 ))}
               </div>
-              <button className="btn-primary" onClick={addVote} disabled={alreadyVoted}>
-                {alreadyVoted ? "Você já votou" : "Enviar Voto"}
+              <button className="btn-primary" onClick={addVote} disabled={!user || user.isAdmin || alreadyVoted || selectedPlayer.id === user.id}>
+                {!user ? "Entre para votar" : user.isAdmin ? "Administradores não podem votar" : selectedPlayer.id === user.id ? "Você não pode votar em si mesmo" : alreadyVoted ? "Você já votou" : "Enviar Voto"}
               </button>
             </div>
           )}

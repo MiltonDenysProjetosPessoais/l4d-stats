@@ -1,0 +1,340 @@
+import { Buffer } from "node:buffer";
+import process from "node:process";
+import express from "express";
+import session from "express-session";
+import connectPgSimple from "connect-pg-simple";
+import passport from "passport";
+import { Strategy as LocalStrategy } from "passport-local";
+import bcrypt from "bcryptjs";
+import { rateLimit } from "express-rate-limit";
+import { pool } from "./db.js";
+import { PostgresRateLimitStore } from "./rate-limit-store.js";
+import { deletePlayer } from "./delete-player.js";
+import { validEmail } from "./email.js";
+import { beginRegistration, confirmRegistration, notifyNewPlayer } from "./registration.js";
+
+const secret = process.env.SESSION_SECRET;
+if (!secret || secret.length < 32) throw new Error("SESSION_SECRET deve ter pelo menos 32 caracteres.");
+const production = process.env.NODE_ENV === "production";
+if (production && !process.env.APP_ORIGIN) throw new Error("APP_ORIGIN não configurada.");
+const origins = new Set(
+  production
+    ? [process.env.APP_ORIGIN]
+    : ["http://localhost:5173", "http://127.0.0.1:5173", process.env.APP_ORIGIN].filter(Boolean),
+);
+const cookieName = production ? "__Host-l4d.sid" : "l4d.sid";
+const app = express();
+if (process.env.VERCEL) app.set("trust proxy", 1);
+app.disable("x-powered-by");
+app.use(express.json({ limit: "16kb" }));
+app.use((req, res, next) => {
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method) && !origins.has(req.get("origin"))) {
+    return res.status(403).json({ error: "Origem não autorizada." });
+  }
+  next();
+});
+
+const PgSession = connectPgSimple(session);
+app.use(session({
+  name: cookieName,
+  secret,
+  store: new PgSession({ pool, tableName: "auth_sessions", pruneSessionInterval: false }),
+  resave: false,
+  saveUninitialized: false,
+  cookie: { httpOnly: true, secure: production, sameSite: "lax", path: "/", maxAge: 7 * 86400000 },
+}));
+
+const dummyHash = bcrypt.hashSync("senha-inexistente-aleatoria", 12);
+passport.use(new LocalStrategy(async (username, password, done) => {
+  try {
+    const result = await pool.query(
+      "SELECT id, username, password_hash, is_admin, email_verified_at, email_notifications FROM auth_users WHERE username = $1",
+      [typeof username === "string" ? username.toLowerCase() : ""],
+    );
+    const user = result.rows[0];
+    const valid = await bcrypt.compare(password, user?.password_hash || dummyHash);
+    if (!user || !valid) return done(null, false);
+    return done(null, {
+      id: user.id,
+      username: user.username,
+      isAdmin: user.is_admin,
+      emailVerified: Boolean(user.email_verified_at),
+      emailNotifications: user.email_notifications,
+    });
+  } catch (error) {
+    return done(error);
+  }
+}));
+passport.serializeUser((user, done) => done(null, user.id));
+passport.deserializeUser(async (id, done) => {
+  try {
+    const result = await pool.query(
+      "SELECT id, username, is_admin, email_verified_at, email_notifications FROM auth_users WHERE id = $1",
+      [id],
+    );
+    const user = result.rows[0];
+    done(null, user ? {
+      id: user.id,
+      username: user.username,
+      isAdmin: user.is_admin,
+      emailVerified: Boolean(user.email_verified_at),
+      emailNotifications: user.email_notifications,
+    } : false);
+  } catch (error) {
+    done(error);
+  }
+});
+app.use(passport.initialize());
+app.use(passport.session());
+
+const authLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  store: new PostgresRateLimitStore("auth-ip", secret),
+  message: { error: "Muitas tentativas. Tente novamente mais tarde." },
+});
+const usernameLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  store: new PostgresRateLimitStore("auth-username", secret),
+  keyGenerator: (req) => String(req.body?.username || "").toLowerCase().slice(0, 100),
+  message: { error: "Muitas tentativas para este usuário. Tente novamente mais tarde." },
+});
+
+function passwordValid(password) {
+  return typeof password === "string" && password.length >= 6 && Buffer.byteLength(password, "utf8") <= 72;
+}
+
+function requireUser(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: "Faça login para continuar." });
+  next();
+}
+
+function requireAdmin(req, res, next) {
+  if (!req.user?.isAdmin) return res.status(403).json({ error: "Acesso restrito ao administrador." });
+  next();
+}
+
+function logIn(req, user) {
+  return new Promise((resolve, reject) => req.logIn(user, (error) => error ? reject(error) : resolve()));
+}
+
+app.get("/api/auth", (req, res) => res.json({ user: req.user || null }));
+
+app.post("/api/auth", authLimit, async (req, res, next) => {
+  const action = req.query.action;
+  if (action === "register") {
+    const username = typeof req.body?.username === "string" ? req.body.username.trim().toLowerCase() : "";
+    if (!/^[a-z0-9_]{2,32}$/.test(username)) {
+      return res.status(400).json({ error: "Use de 2 a 32 letras, números ou sublinhados no usuário." });
+    }
+    if (!passwordValid(req.body?.password)) {
+      return res.status(400).json({ error: "A senha deve ter pelo menos 6 caracteres e no máximo 72 bytes." });
+    }
+    const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+    if (!validEmail(email)) return res.status(400).json({ error: "Informe um e-mail válido." });
+    if (typeof req.body?.notifications !== "boolean") {
+      return res.status(400).json({ error: "Informe sua preferência de avisos." });
+    }
+    const { status, ...result } = await beginRegistration(pool, secret, {
+      username, email, password: req.body.password, notifications: req.body.notifications,
+    });
+    return res.status(status).json(result);
+  }
+
+  if (action === "verify-email") {
+    const id = typeof req.body?.registrationId === "string" ? req.body.registrationId : "";
+    const code = typeof req.body?.code === "string" ? req.body.code : "";
+    if (!/^[0-9a-f-]{36}$/.test(id) || !/^\d{8}$/.test(code)) {
+      return res.status(400).json({ error: "Informe o código de 8 dígitos recebido por e-mail." });
+    }
+    const { status, ...result } = await confirmRegistration(pool, secret, id, code);
+    if (status !== 201) return res.status(status).json(result);
+    await logIn(req, result.user);
+    let warning;
+    try {
+      const failures = await notifyNewPlayer(pool, result.user);
+      if (failures) warning = "Conta criada, mas alguns avisos não puderam ser enviados.";
+    } catch (error) {
+      console.error("Não foi possível enviar os avisos de novo jogador:", error.code || "erro");
+      warning = "Conta criada, mas os avisos não puderam ser enviados.";
+    }
+    return res.status(201).json({ user: result.user, ...(warning && { warning }) });
+  }
+
+  if (action === "login") {
+    return usernameLimit(req, res, (error) => {
+      if (error) return next(error);
+      if (typeof req.body?.username !== "string" || !passwordValid(req.body?.password)) {
+        return res.status(401).json({ error: "Usuário ou senha inválidos." });
+      }
+      return passport.authenticate("local", (authError, user) => {
+        if (authError) return next(authError);
+        if (!user) return res.status(401).json({ error: "Usuário ou senha inválidos." });
+        logIn(req, user).then(() => res.json({ user })).catch(next);
+      })(req, res, next);
+    });
+  }
+
+  if (action === "logout") {
+    return req.session.destroy((error) => {
+      if (error) return next(error);
+      res.clearCookie(cookieName, { path: "/", httpOnly: true, secure: production, sameSite: "lax" });
+      return res.json({ message: "Sessão encerrada." });
+    });
+  }
+
+  if (action === "notification-preference") {
+    if (!req.user) return res.status(401).json({ error: "Faça login para continuar." });
+    if (typeof req.body?.enabled !== "boolean") {
+      return res.status(400).json({ error: "Informe uma preferência válida." });
+    }
+    const result = await pool.query(
+      `UPDATE auth_users SET email_notifications = $1
+       WHERE id = $2 AND email_verified_at IS NOT NULL RETURNING email_notifications`,
+      [req.body.enabled, req.user.id],
+    );
+    if (!result.rowCount) {
+      return res.status(400).json({ error: "É necessário ter um e-mail confirmado para receber avisos." });
+    }
+    return res.json({ emailNotifications: result.rows[0].email_notifications });
+  }
+
+  if (action === "reset-password") {
+    if (!req.user?.isAdmin) return res.status(403).json({ error: "Acesso restrito ao administrador." });
+    const username = typeof req.body?.username === "string" ? req.body.username.trim().toLowerCase() : "";
+    if (!username || !passwordValid(req.body?.password)) {
+      return res.status(400).json({ error: "Informe o usuário e uma senha válida." });
+    }
+    const hash = await bcrypt.hash(req.body.password, 12);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await client.query(
+        "UPDATE auth_users SET password_hash = $1 WHERE username = $2 RETURNING id",
+        [hash, username],
+      );
+      if (!result.rowCount) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ error: "Usuário não encontrado." });
+      }
+      await client.query("DELETE FROM auth_sessions WHERE sess::jsonb #>> '{passport,user}' = $1", [result.rows[0].id]);
+      await client.query("COMMIT");
+      return res.json({ message: "Senha redefinida e sessões encerradas." });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  return res.status(400).json({ error: "Ação inválida." });
+});
+
+app.get("/api/player", async (_req, res) => {
+  const result = await pool.query(
+    `SELECT players.id, players.name, players.created_at
+     FROM players JOIN auth_users ON auth_users.id = players.id
+     WHERE auth_users.is_admin = false
+     ORDER BY players.name ASC`,
+  );
+  res.json(result.rows.map((row) => ({ id: row.id, name: row.name, registeredAt: row.created_at })));
+});
+app.post("/api/player", requireUser, requireAdmin, (_req, res) => {
+  res.status(405).json({ error: "Jogadores são criados pelo cadastro de conta." });
+});
+app.delete("/api/player", requireUser, requireAdmin, async (req, res) => {
+  if (typeof req.query.votesOf === "string" && req.query.votesOf.trim()) {
+    const result = await pool.query("DELETE FROM votes WHERE player = $1", [req.query.votesOf.trim()]);
+    return res.json({ message: "Votos removidos.", deleted: result.rowCount });
+  }
+  const id = typeof req.body?.id === "string" ? req.body.id.trim() : "";
+  if (!id) return res.status(400).json({ error: "Identificador do jogador é obrigatório." });
+  const { status, ...result } = await deletePlayer(pool, req.user.id, id);
+  return res.status(status).json(result);
+});
+
+app.get("/api/vote", async (req, res) => {
+  const filter = typeof req.query.player === "string" ? req.query.player : null;
+  const result = await pool.query(
+    `SELECT votes.* FROM votes
+     WHERE ($1::text IS NULL OR votes.player = $1)
+       AND NOT EXISTS (
+         SELECT 1 FROM auth_users
+         LEFT JOIN players ON players.id = auth_users.id
+         WHERE auth_users.is_admin = true
+           AND (auth_users.id = votes.voter OR players.name = votes.player)
+       )`,
+    [filter],
+  );
+  res.json(result.rows);
+});
+app.post("/api/vote", requireUser, async (req, res) => {
+  if (req.user.isAdmin) return res.status(403).json({ error: "Administradores não podem votar." });
+  const { player, mira, cover, comunicacao, infectado, nocao } = req.body || {};
+  const scores = [mira, cover, comunicacao, infectado, nocao];
+  if (typeof player !== "string" || !scores.every((value) => Number.isInteger(value) && value >= 0 && value <= 5)) {
+    return res.status(400).json({ error: "Jogador ou notas inválidas." });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [req.user.id, player]);
+    const target = await client.query(
+      "SELECT players.id FROM players JOIN auth_users ON auth_users.id = players.id WHERE players.name = $1 AND auth_users.is_admin = false",
+      [player],
+    );
+    if (!target.rowCount || target.rows[0].id === req.user.id) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ error: "Jogador inválido ou é o seu próprio perfil." });
+    }
+    const lockedUsers = await client.query(
+      "SELECT id, is_admin FROM auth_users WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE",
+      [[req.user.id, target.rows[0].id]],
+    );
+    if (lockedUsers.rowCount !== 2 || lockedUsers.rows.some((user) => user.is_admin)) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ error: "Conta ou jogador não está disponível para votação." });
+    }
+    const exists = await client.query("SELECT 1 FROM votes WHERE voter = $1 AND player = $2", [req.user.id, player]);
+    if (exists.rowCount) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({ error: "Você já votou neste jogador." });
+    }
+    await client.query(
+      `INSERT INTO votes (voter, voter_name, player, mira, cover, comunicacao, infectado, nocao, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
+      [req.user.id, req.user.username, player, ...scores],
+    );
+    await client.query("COMMIT");
+    return res.json({ message: "Voto salvo!" });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+});
+app.delete("/api/vote", requireUser, requireAdmin, async (req, res) => {
+  const { voter, player } = req.body || {};
+  if ((voter && !player) || (!voter && player)) {
+    return res.status(400).json({ error: "Informe votante e jogador juntos." });
+  }
+  if (voter && player) {
+    const result = await pool.query("DELETE FROM votes WHERE voter = $1 AND player = $2", [voter, player]);
+    return res.json({ message: "Voto removido.", deleted: result.rowCount });
+  }
+  const result = await pool.query("DELETE FROM votes");
+  return res.json({ message: "Todos os votos apagados.", deleted: result.rowCount });
+});
+app.use((error, _req, res, next) => {
+  console.error("Erro na API:", error);
+  if (res.headersSent) return next(error);
+  return res.status(500).json({ error: "Erro interno. Tente novamente." });
+});
+
+export default app;

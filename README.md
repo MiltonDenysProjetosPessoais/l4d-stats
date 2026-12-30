@@ -1,16 +1,65 @@
-# React + Vite
+# L4D Stats
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Aplicação React/Vite para avaliar jogadores e balancear times. O cadastro exige
+usuário, senha de pelo menos 6 caracteres e um e-mail único confirmado. Não há
+recuperação automática de senha.
 
-Currently, two official plugins are available:
+## Desenvolvimento
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+1. Use uma branch de teste do Neon. Ela pode conter uma cópia dos dados da
+   produção; a migração de autenticação não apaga jogadores nem votos.
+2. Crie `.env.local` com `POSTGRES_URL` da branch, um `SESSION_SECRET` aleatório
+   de pelo menos 32 caracteres, `SMTP_USER` (Gmail remetente) e
+   `SMTP_APP_PASSWORD` (senha de app do Google). Nunca compartilhe ou versione
+   essas credenciais.
+3. Execute `npm install`, `npm run db:migrate-auth` e `npm run dev`. Acesse
+   `http://localhost:5173`. O Vite executa também as rotas da API localmente.
 
-## React Compiler
+Cada cadastro cria um jogador, e apenas contas cadastradas podem votar ou ser
+votadas. Não é permitido votar em si mesmo. Jogadores antigos não recebem contas
+automaticamente: o nome precisa estar disponível para o cadastro. Votos antigos
+de visitantes também não são associados automaticamente a contas.
+Administradores não aparecem como jogadores, não votam e não podem ser votados.
+Os votos anteriores à promoção ficam ocultos enquanto a conta for administradora,
+sem serem apagados.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+O cadastro só é concluído após informar o código enviado por e-mail, válido por
+15 minutos. Cada endereço pode ser usado por uma conta. Durante o cadastro o
+usuário escolhe se quer receber avisos de novos jogadores e pode alterar essa
+preferência no cabeçalho depois de entrar. Contas antigas sem e-mail continuam
+existindo e não recebem avisos; não são apagadas automaticamente.
 
-## Expanding the ESLint configuration
+Os avisos de novo jogador são enviados após a confirmação do cadastro. Se algum
+envio falhar, o novo usuário verá um aviso e o erro será registrado no servidor;
+não há reenvio automático. Os limites de envio do Gmail se aplicam.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Primeiro administrador
+
+Cadastre sua conta normalmente. No editor SQL do Neon, confirme que a branch
+selecionada é a desejada e execute o comando abaixo, trocando o nome pelo usuário
+cadastrado:
+
+```sql
+UPDATE auth_users SET is_admin = true WHERE username = 'seu_usuario';
+```
+
+Recarregue o site para ver a área administrativa. O administrador pode definir
+uma nova senha para uma conta; as sessões anteriores dessa conta são encerradas.
+Como não há e-mail, confirme a identidade do jogador antes de redefinir a senha.
+Na área administrativa também é possível excluir um jogador: após confirmação,
+sua conta, sessões e votos feitos ou recebidos são removidos. Um administrador
+não pode excluir a própria conta nessa tela.
+
+## Implantação
+
+Na Vercel, configure `POSTGRES_URL`, `SESSION_SECRET`, `APP_ORIGIN`, `SMTP_USER`
+e `SMTP_APP_PASSWORD` para cada ambiente. `APP_ORIGIN` deve ser o endereço HTTPS
+exato do site, sem barra final.
+Use uma chave de sessão diferente para cada ambiente. Execute a migração no banco
+correspondente antes de disponibilizar a nova versão. Não use a branch de
+produção para testes.
+
+Para validar o fluxo, configure `TEST_DATABASE_URL` em `.env.local` apontando
+explicitamente para um banco de teste isolado e execute
+`node --test tests\auth.integration.js`. O teste cria e remove suas próprias
+contas, jogadores e votos; nunca aponte essa variável para produção.

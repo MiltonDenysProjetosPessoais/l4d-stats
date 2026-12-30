@@ -33,32 +33,13 @@ const mockPlayers = [
 const isDev = process.env.VERCEL_ENV === "development";
 
 export default async function handler(req, res) {
+  if (req.method !== "GET") {
+    return res.status(405).json({ error: "Método não permitido." });
+  }
   // Em modo dev LOCAL, usar dados de exemplo para GET
   if (isDev && req.method === "GET") {
     console.log("[DEV MODE LOCAL] Retornando dados de exemplo - Jogadores");
     return res.status(200).json(mockPlayers);
-  }
-
-  // POST - register a player on login
-  if (req.method === "POST") {
-    const { email, name } = req.body;
-
-    if (!email) {
-      return res.status(400).json({ error: "Email obrigatorio" });
-    }
-
-    const key = `players:${email.replace(/[^a-zA-Z0-9]/g, "_")}`;
-    const existing = await kv.get(key);
-
-    if (!existing) {
-      await kv.set(key, {
-        email,
-        name: name || email.split("@")[0],
-        registeredAt: new Date().toISOString(),
-      });
-    }
-
-    return res.status(200).json({ message: "Jogador registrado!" });
   }
 
   // GET - list all players
@@ -76,30 +57,4 @@ export default async function handler(req, res) {
     return res.status(200).json(players);
   }
 
-  // DELETE - remove a player (admin only)
-  if (req.method === "DELETE") {
-    const { email } = req.body;
-    const key = `players:${email.replace(/[^a-zA-Z0-9]/g, "_")}`;
-    await kv.del(key);
-
-    // Remover votos relacionados a esse jogador
-    try {
-      const voteKeys = await kv.keys("votes:*");
-      for (const voteKey of voteKeys) {
-        const vote = await kv.get(voteKey);
-        if (vote && (vote.voter === email || vote.player === email)) {
-          await kv.del(voteKey);
-        }
-      }
-    } catch (e) {
-      // log error, mas não falha a deleção do jogador
-      console.error("Erro ao deletar votos relacionados ao jogador:", e);
-    }
-
-    return res
-      .status(200)
-      .json({ message: "Jogador e votos relacionados removidos!" });
-  }
-
-  return res.status(405).send("Method not allowed");
 }

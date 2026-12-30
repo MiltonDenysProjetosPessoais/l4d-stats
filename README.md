@@ -33,13 +33,16 @@ foto, o ranking exibe a inicial do nome. Administradores podem adicionar,
 trocar ou remover fotos dos jogadores na área administrativa, mas não possuem
 a opção de foto no próprio perfil.
 
-A seção de comentários foi removida. A tabela e os comentários já existentes
-em bancos antigos não são apagados pela migração.
+A antiga seção geral de comentários foi removida. A tabela e os comentários já
+existentes em bancos antigos não são apagados pela migração.
 
 Relatos da comunidade são públicos, mas indicam apenas suspeitas não verificadas.
 Contas autenticadas podem registrar um relato por SteamID64 (17 dígitos) e votar
-uma vez em cada relato. Autores e votantes não são exibidos publicamente, mas
-suas contas ficam registradas no banco; administradores podem excluir relatos.
+uma vez em cada relato, retirar seu voto e adicionar comentários ao relato.
+Autores, votantes e comentaristas não são exibidos publicamente, mas suas contas
+ficam registradas no banco; administradores podem excluir relatos e seus comentários.
+Execute `npm run db:migrate-auth` para criar a tabela de comentários de relatos
+em bancos existentes antes de disponibilizar a funcionalidade.
 
 O cadastro só é concluído após informar o código enviado por e-mail, válido por
 15 minutos. Cada endereço pode ser usado por uma conta. Todas as contas com
@@ -67,6 +70,27 @@ Na área administrativa também é possível excluir um jogador: após confirma�
 sua conta, sessões e votos feitos ou recebidos são removidos. Um administrador
 não pode excluir a própria conta nessa tela.
 Administradores também podem alterar o nome dos jogadores, preservando seus votos.
+
+## Testes
+
+- `npm test` executa os testes unitários seguros e os testes de interface.
+- `npm run test:unit` executa somente os testes unitários Node.
+- `npm run test:ui` executa somente os testes de interface com requisições simuladas.
+- `npm run coverage:unit` mede a cobertura dos arquivos carregados pelos testes
+  unitários Node; o resultado não representa o projeto inteiro.
+- `npm run coverage:ui` mede a cobertura dos arquivos em `src` durante os testes
+  de interface e gera um relatório em `coverage/index.html`.
+
+## Versões e builds
+
+- O canto inferior direito da aplicação exibe apenas `v<versão>`, usando
+  o número semver de `package.json`.
+- Para preparar uma mudança, atualize o tipo de versão antes do commit:
+  `npm run version:patch`, `npm run version:minor` ou `npm run version:major`.
+
+Esses comandos não substituem testes de integração com PostgreSQL nem testes
+em navegadores e aparelhos reais. As requisições dos testes de interface são
+simuladas; uma requisição não simulada é bloqueada.
 
 ## Implantação
 

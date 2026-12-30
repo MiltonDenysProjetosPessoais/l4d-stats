@@ -54,6 +54,11 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
       voter_id text NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
       choice text NOT NULL CHECK (choice IN ('support', 'contest')), PRIMARY KEY (report_id, voter_id)
     )`);
+    await client.query(`CREATE TEMP TABLE community_report_comments (
+      id bigserial PRIMARY KEY, report_id bigint NOT NULL REFERENCES community_reports(id) ON DELETE CASCADE,
+      author_id text REFERENCES auth_users(id) ON DELETE SET NULL, content varchar(1000) NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )`);
     await client.query(`CREATE TEMP TABLE auth_pending_registrations (
       id text PRIMARY KEY, username text NOT NULL UNIQUE, email text NOT NULL UNIQUE,
       password_hash text NOT NULL, code_digest text NOT NULL,
@@ -211,9 +216,37 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     assert.equal("voter_id" in reportPage.reports[0], false);
     const ownReports = await (await fetch(`${base}/api/reports`, { headers: { Cookie: playerCookie } })).json();
     assert.equal(ownReports.reports[0].myVote, "support");
+    assert.equal((await reportRequest("PATCH", { id: report.id, choice: "remove" }, "")).status, 401);
+    const removedVote = await reportRequest("PATCH", { id: report.id, choice: "remove" });
+    assert.equal(removedVote.status, 200);
+    assert.deepEqual(await removedVote.json(), { removed: "support" });
+    assert.equal((await reportRequest("PATCH", { id: report.id, choice: "remove" })).status, 404);
+    const afterRemoval = await (await fetch(`${base}/api/reports`, { headers: { Cookie: playerCookie } })).json();
+    assert.equal(afterRemoval.reports[0].myVote, null);
+    assert.equal(afterRemoval.reports[0].supports, 0);
+    assert.equal(afterRemoval.reports[0].contests, 1);
+    assert.equal((await reportRequest("PATCH", { id: report.id, choice: "contest" })).status, 201);
+    const commentRequest = (body, sessionCookie = playerCookie) => fetch(`${base}/api/reports?action=comments`, {
+      method: "POST", headers: { ...headers, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
+      body: JSON.stringify(body),
+    });
+    assert.equal((await commentRequest({ id: report.id, content: "Comentário" }, "")).status, 401);
+    assert.equal((await commentRequest({ id: report.id, content: "  " })).status, 400);
+    assert.equal((await commentRequest({ id: "999999", content: "Comentário" })).status, 404);
+    const postedComment = await commentRequest({ id: report.id, content: "  Minha experiência  " });
+    assert.equal(postedComment.status, 201);
+    const comment = await postedComment.json();
+    assert.equal(comment.content, "Minha experiência");
+    assert.equal("author_id" in comment, false);
+    const commentPage = await (await fetch(`${base}/api/reports?action=comments&id=${report.id}`)).json();
+    assert.equal(commentPage.comments.length, 1);
+    assert.equal(commentPage.comments[0].content, "Minha experiência");
+    assert.equal("author_id" in commentPage.comments[0], false);
+    assert.equal((await client.query("SELECT author_id FROM community_report_comments")).rows[0].author_id, first.user.id);
     assert.equal((await reportRequest("DELETE", { id: report.id }, playerCookie)).status, 403);
     assert.equal((await reportRequest("DELETE", { id: report.id }, cookie)).status, 200);
     assert.equal((await client.query("SELECT count(*)::int AS n FROM community_report_votes")).rows[0].n, 0);
+    assert.equal((await client.query("SELECT count(*)::int AS n FROM community_report_comments")).rows[0].n, 0);
 
     await client.query(
       "INSERT INTO votes (voter, voter_name, player) VALUES ($1, $2, $3), ($4, $3, $2)",

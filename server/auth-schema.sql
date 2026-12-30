@@ -29,6 +29,16 @@ CREATE TABLE IF NOT EXISTS community_report_votes (
   PRIMARY KEY (report_id, voter_id)
 );
 
+CREATE TABLE IF NOT EXISTS community_report_comments (
+  id bigserial PRIMARY KEY,
+  report_id bigint NOT NULL REFERENCES community_reports(id) ON DELETE CASCADE,
+  author_id text REFERENCES auth_users(id) ON DELETE SET NULL,
+  content varchar(1000) NOT NULL CHECK (char_length(btrim(content)) > 0),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS community_report_comments_report_id_id_idx
+  ON community_report_comments (report_id, id DESC);
+
 CREATE TABLE IF NOT EXISTS auth_pending_registrations (
   id text PRIMARY KEY,
   username text NOT NULL UNIQUE,

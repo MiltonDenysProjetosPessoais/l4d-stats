@@ -245,6 +245,20 @@ app.post("/api/auth", authLimit, async (req, res, next) => {
 });
 
 app.get("/api/reports", async (req, res) => {
+  if (req.query.action === "comments") {
+    const { id, before } = req.query;
+    if (!validReportId(id) || (before !== undefined && !validReportId(before))) {
+      return res.status(400).json({ error: "Relato ou página inválida." });
+    }
+    const result = await pool.query(
+      `SELECT id::text, content, created_at AS "createdAt"
+       FROM community_report_comments
+       WHERE report_id = $1::bigint AND ($2::bigint IS NULL OR id < $2::bigint)
+       ORDER BY id DESC LIMIT 51`,
+      [id, before ?? null],
+    );
+    return res.json({ comments: result.rows.slice(0, 50), hasMore: result.rows.length > 50 });
+  }
   const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
   const before = req.query.before;
   if (search.length > 80 || search.includes("\0") || (before !== undefined && !validReportId(before))) {
@@ -266,6 +280,21 @@ app.get("/api/reports", async (req, res) => {
 });
 
 app.post("/api/reports", requireUser, reportLimit, async (req, res) => {
+  if (req.query.action === "comments") {
+    const { id } = req.body || {};
+    const content = typeof req.body?.content === "string" ? req.body.content.trim() : "";
+    if (!validReportId(id) || !content || content.length > 1000 || content.includes("\0")) {
+      return res.status(400).json({ error: "Informe um relato e um comentário de até 1000 caracteres." });
+    }
+    const result = await pool.query(
+      `INSERT INTO community_report_comments (report_id, author_id, content)
+       SELECT id, $2, $3 FROM community_reports WHERE id = $1::bigint
+       RETURNING id::text, content, created_at AS "createdAt"`,
+      [id, req.user.id, content],
+    );
+    if (!result.rowCount) return res.status(404).json({ error: "Relato não encontrado." });
+    return res.status(201).json(result.rows[0]);
+  }
   const playerName = typeof req.body?.playerName === "string" ? req.body.playerName.trim() : "";
   const steamId = typeof req.body?.steamId === "string" ? req.body.steamId.trim() : "";
   const description = typeof req.body?.description === "string" ? req.body.description.trim() : "";
@@ -289,8 +318,17 @@ app.post("/api/reports", requireUser, reportLimit, async (req, res) => {
 
 app.patch("/api/reports", requireUser, reportLimit, async (req, res) => {
   const { id, choice } = req.body || {};
-  if (!validReportId(id) || !["support", "contest"].includes(choice)) {
+  if (!validReportId(id) || !["support", "contest", "remove"].includes(choice)) {
     return res.status(400).json({ error: "Relato ou voto inválido." });
+  }
+  if (choice === "remove") {
+    const result = await pool.query(
+      `DELETE FROM community_report_votes
+       WHERE report_id = $1::bigint AND voter_id = $2 RETURNING choice`,
+      [id, req.user.id],
+    );
+    if (!result.rowCount) return res.status(404).json({ error: "Seu voto não foi encontrado." });
+    return res.json({ removed: result.rows[0].choice });
   }
   const result = await pool.query(
     `INSERT INTO community_report_votes (report_id, voter_id, choice)

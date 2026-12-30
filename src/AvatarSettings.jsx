@@ -47,8 +47,6 @@ export default function AvatarSettings({ user, revision, onChange }) {
   }
 
   return (
-    <details className="disclosure profile-disclosure">
-      <summary>Foto de perfil</summary>
     <section className="avatar-settings vote-card" aria-labelledby="avatar-settings-title">
       <h2 id="avatar-settings-title">Foto de perfil</h2>
       <div className="avatar-settings-content">
@@ -65,6 +63,5 @@ export default function AvatarSettings({ user, revision, onChange }) {
       </div>
       {message && <p role="status">{message}</p>}
     </section>
-    </details>
   );
 }

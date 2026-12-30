@@ -8,8 +8,11 @@ import Avatar from "./Avatar";
 import AvatarSettings from "./AvatarSettings";
 import Balance from "./Balance";
 import siteBrand from "./assets/site-brand.webp";
+import { STATS, balanceTeams, getPlayerStats } from "./player-stats";
+import packageInfo from "../package.json";
 
-const STATS = ["mira", "cover", "comunicacao", "infectado", "nocao"];
+const APP_VERSION = packageInfo.version;
+
 const STAT_LABELS = {
   mira: "Mira",
   cover: "Cover",
@@ -25,49 +28,17 @@ const SECTIONS = [
   ["balanceamento", "Balanceamento"],
 ];
 
+function BuildBadge() {
+  return (
+    <div className="build-badge" aria-label={`Versão ${APP_VERSION}`}>
+      v{APP_VERSION}
+    </div>
+  );
+}
+
 function currentSection() {
   const hash = window.location.hash.slice(1);
   return SECTIONS.some(([id]) => id === hash) ? hash : "inicio";
-}
-
-function balanceTeams(selectedPlayers) {
-  // Ordena por overall decrescente
-  const sorted = [...selectedPlayers].sort((a, b) => b.overall - a.overall);
-  const teamA = [];
-  const teamB = [];
-  let sumA = 0;
-  let sumB = 0;
-
-  for (const p of sorted) {
-    if (teamA.length < teamB.length) {
-      teamA.push(p);
-      sumA += p.overall;
-    } else if (teamB.length < teamA.length) {
-      teamB.push(p);
-      sumB += p.overall;
-    } else {
-      // Decide pelo menor total
-      if (sumA <= sumB) {
-        teamA.push(p);
-        sumA += p.overall;
-      } else {
-        teamB.push(p);
-        sumB += p.overall;
-      }
-    }
-  }
-
-  // Reserva se ímpar
-  let reserva = null;
-  if (teamA.length > teamB.length) {
-    reserva = teamA.pop();
-    sumA -= reserva.overall;
-  } else if (teamB.length > teamA.length) {
-    reserva = teamB.pop();
-    sumB -= reserva.overall;
-  }
-
-  return { teamA, teamB, reserva, sumA, sumB };
 }
 
 function App() {
@@ -188,21 +159,6 @@ function App() {
     votes.filter((v) => user && v.voter === user.id).map((v) => v.player)
   );
 
-  function getPlayerStats(playerName, allVotes) {
-    const pVotes = allVotes.filter((v) => v.player === playerName);
-    if (pVotes.length === 0) {
-      return { votesCount: 0, averages: {}, overall: 0 };
-    }
-    const averages = {};
-    for (const stat of STATS) {
-      const total = pVotes.reduce((sum, v) => sum + (v[stat] || 0), 0);
-      averages[stat] = total / pVotes.length;
-    }
-    const overall =
-      STATS.reduce((sum, stat) => sum + averages[stat], 0) / STATS.length;
-    return { votesCount: pVotes.length, averages, overall };
-  }
-
   const selectedPlayerStats = selectedPlayer
     ? getPlayerStats(selectedPlayer.name, votes)
     : { votesCount: 0, averages: {}, overall: 0 };
@@ -276,6 +232,7 @@ function App() {
         <div style={{ textAlign: "center" }}>
           <h2>⏳ Carregando...</h2>
         </div>
+        <BuildBadge />
       </div>
     );
   }
@@ -302,17 +259,17 @@ function App() {
         {user && (
           <div className="header-account">
             <span>Bem-vindo, <b>{user.username}</b>!</span>
-            {!user.isAdmin && (
-              <button type="button" className="btn-secondary" aria-expanded={showAvatarSettings} aria-controls="avatar-panel" onClick={() => setShowAvatarSettings((visible) => !visible)}>
-                Minha foto
-              </button>
-            )}
             {user.isAdmin && (
               <button type="button" className="btn-secondary" aria-expanded={showAdmin} aria-controls="admin-panel" onClick={() => setShowAdmin((visible) => !visible)}>
                 Administração
               </button>
             )}
             <button type="button" className="btn-secondary" onClick={logout}>Sair</button>
+            {!user.isAdmin && (
+              <button type="button" className="header-avatar-button" aria-label="Alterar foto de perfil" aria-expanded={showAvatarSettings} aria-controls="avatar-panel" onClick={() => setShowAvatarSettings((visible) => !visible)}>
+                <Avatar key={`${user.id}-${avatarRevision}`} id={user.id} name={user.username} revision={avatarRevision} />
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -576,6 +533,7 @@ function App() {
       </>
       )}
       {section === "relatos" && <Reports user={user} authLoading={authLoading} />}
+      <BuildBadge />
     </div>
   );
 }

@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from "react";
+
 const sections = [
   {
     id: "ranking",
@@ -23,36 +25,85 @@ const sections = [
     description: "Acompanhe as estatísticas da comunidade.",
     icon: <path d="M4 20h16M6 17v-5m6 5V6m6 11V9" />,
   },
+  {
+    id: "balanceamento",
+    title: "Balanceamento de times",
+    description: "Monte times equilibrados com os jogadores.",
+    icon: <path d="M12 3v18M4 7h16M7 7l-4 7h8L7 7zm10 0-4 7h8l-4-7zM8 21h8" />,
+  },
 ];
 
 export default function Home({ user }) {
+  const cardsRef = useRef(null);
+  const [canGoBack, setCanGoBack] = useState(false);
+  const [canGoForward, setCanGoForward] = useState(true);
+
+  useEffect(() => {
+    const cards = cardsRef.current;
+    if (!cards) return;
+
+    function updateControls() {
+      setCanGoBack(cards.scrollLeft > 1);
+      setCanGoForward(cards.scrollLeft < cards.scrollWidth - cards.clientWidth - 1);
+    }
+
+    updateControls();
+    cards.addEventListener("scroll", updateControls, { passive: true });
+    const observer = new ResizeObserver(updateControls);
+    observer.observe(cards);
+    return () => {
+      cards.removeEventListener("scroll", updateControls);
+      observer.disconnect();
+    };
+  }, []);
+
+  function moveCards(direction) {
+    const cards = cardsRef.current;
+    const card = cards?.querySelector(".home-card");
+    if (!card) return;
+    const gap = parseFloat(window.getComputedStyle(cards).columnGap) || 0;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    cards.scrollBy({
+      left: direction * (card.getBoundingClientRect().width + gap),
+      behavior: reduceMotion ? "instant" : "smooth",
+    });
+  }
+
   return (
     <main className="home">
       <section className="home-hero" aria-labelledby="home-title">
         <div className="home-hero-copy">
-          <h1 id="home-title">Sua comunidade de <span>Left 4 Dead</span></h1>
+          <div className="home-hero-kicker">Sua comunidade de Left 4 Dead</div>
+          <h1 id="home-title">A amizade é forte. <span>O cover, nem tanto.</span></h1>
           <p>Acompanhe jogadores, avaliações e relatos da comunidade.</p>
         </div>
       </section>
-      <nav className="home-cards" aria-label="Explorar a comunidade">
-        {sections.map((section) => (
-          <article className="home-card" key={section.id}>
-            <div className="home-card-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{section.icon}</svg>
-            </div>
-            <h2>{section.title}</h2>
-            <p>{section.description}</p>
-            <a className="home-card-link" href={`#${section.id}`} aria-label={`Ver ${section.title}`}>Ver <span aria-hidden="true">→</span></a>
-          </article>
-        ))}
-      </nav>
-      <div className="home-bottom">
-        {!user && <p><span aria-hidden="true">ⓘ</span> Entre para votar, comentar ou registrar relatos.</p>}
-        <nav className="home-extras" aria-label="Outras seções">
-          <a href="#balanceamento">Balanceamento de times</a>
-          <a href="#comentarios">Comentários</a>
+      <section className="home-carousel" aria-label="Explorar a comunidade" aria-roledescription="carrossel">
+        <div className="home-carousel-heading">
+          <h2>Explore a comunidade</h2>
+          <div className="home-carousel-controls">
+            <button type="button" aria-label="Ver cartões anteriores" aria-controls="home-cards" onClick={() => moveCards(-1)} disabled={!canGoBack}>←</button>
+            <button type="button" aria-label="Ver próximos cartões" aria-controls="home-cards" onClick={() => moveCards(1)} disabled={!canGoForward}>→</button>
+          </div>
+        </div>
+        <nav id="home-cards" className="home-cards" ref={cardsRef} aria-label="Seções da comunidade">
+          {sections.map((section) => (
+            <article className="home-card" key={section.id}>
+              <div className="home-card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{section.icon}</svg>
+              </div>
+              <h2>{section.title}</h2>
+              <p>{section.description}</p>
+              <a className="home-card-link" href={`#${section.id}`} aria-label={`Ver ${section.title}`}>Ver <span aria-hidden="true">→</span></a>
+            </article>
+          ))}
         </nav>
-      </div>
+      </section>
+      {!user && (
+        <div className="home-bottom">
+          <p><span aria-hidden="true">ⓘ</span> Entre para votar ou registrar relatos.</p>
+        </div>
+      )}
     </main>
   );
 }

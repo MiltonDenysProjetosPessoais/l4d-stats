@@ -104,14 +104,6 @@ const usernameLimit = rateLimit({
   keyGenerator: (req) => String(req.body?.username || "").toLowerCase().slice(0, 100),
   message: { error: "Muitas tentativas para este usuário. Tente novamente mais tarde." },
 });
-const commentLimit = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 30,
-  standardHeaders: "draft-7",
-  legacyHeaders: false,
-  store: new PostgresRateLimitStore("comment-ip", secret),
-  message: { error: "Muitos comentários. Tente novamente mais tarde." },
-});
 const reportLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 30,
@@ -151,7 +143,7 @@ function logIn(req, user) {
   return new Promise((resolve, reject) => req.logIn(user, (error) => error ? reject(error) : resolve()));
 }
 
-function validCommentId(value) {
+function validReportId(value) {
   return typeof value === "string" && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
 }
 
@@ -219,8 +211,10 @@ app.post("/api/auth", authLimit, async (req, res, next) => {
 
   if (action === "reset-password") {
     if (!req.user?.isAdmin) return res.status(403).json({ error: "Acesso restrito ao administrador." });
+    const hasId = req.body?.id !== undefined;
+    const id = req.body?.id;
     const username = typeof req.body?.username === "string" ? req.body.username.trim().toLowerCase() : "";
-    if (!username || !passwordValid(req.body?.password)) {
+    if ((hasId ? !validAccountId(id) : !username) || !passwordValid(req.body?.password)) {
       return res.status(400).json({ error: "Informe o usuário e uma senha válida." });
     }
     const hash = await bcrypt.hash(req.body.password, 12);
@@ -228,8 +222,10 @@ app.post("/api/auth", authLimit, async (req, res, next) => {
     try {
       await client.query("BEGIN");
       const result = await client.query(
-        "UPDATE auth_users SET password_hash = $1 WHERE username = $2 RETURNING id",
-        [hash, username],
+        hasId
+          ? "UPDATE auth_users SET password_hash = $1 WHERE id = $2 RETURNING id"
+          : "UPDATE auth_users SET password_hash = $1 WHERE username = $2 RETURNING id",
+        [hash, hasId ? id : username],
       );
       if (!result.rowCount) {
         await client.query("ROLLBACK");
@@ -248,51 +244,10 @@ app.post("/api/auth", authLimit, async (req, res, next) => {
   return res.status(400).json({ error: "Ação inválida." });
 });
 
-app.get("/api/comments", async (req, res) => {
-  const before = req.query.before;
-  if (before !== undefined && !validCommentId(before)) {
-    return res.status(400).json({ error: "Página de comentários inválida." });
-  }
-  const result = await pool.query(
-    `SELECT c.id::text, c.content, c.created_at AS "createdAt",
-       CASE WHEN u.id IS NULL THEN 'Conta excluída'
-            WHEN u.is_admin THEN 'Administrador' ELSE u.username END AS author
-     FROM comments c LEFT JOIN auth_users u ON u.id = c.author_id
-     WHERE ($1::bigint IS NULL OR c.id < $1::bigint)
-     ORDER BY c.id DESC LIMIT 51`,
-    [before ?? null],
-  );
-  return res.json({ comments: result.rows.slice(0, 50), hasMore: result.rows.length > 50 });
-});
-
-app.post("/api/comments", requireUser, commentLimit, async (req, res) => {
-  const content = typeof req.body?.content === "string" ? req.body.content.trim() : "";
-  if (!content || content.length > 1000 || content.includes("\0")) {
-    return res.status(400).json({ error: "Escreva um comentário com até 1000 caracteres." });
-  }
-  const result = await pool.query(
-    `INSERT INTO comments (author_id, content) VALUES ($1, $2)
-     RETURNING id::text, content, created_at AS "createdAt"`,
-    [req.user.id, content],
-  );
-  return res.status(201).json({
-    ...result.rows[0],
-    author: req.user.isAdmin ? "Administrador" : req.user.username,
-  });
-});
-
-app.delete("/api/comments", requireUser, requireAdmin, async (req, res) => {
-  const id = req.body?.id;
-  if (!validCommentId(id)) return res.status(400).json({ error: "Comentário inválido." });
-  const result = await pool.query("DELETE FROM comments WHERE id = $1::bigint RETURNING id", [id]);
-  if (!result.rowCount) return res.status(404).json({ error: "Comentário não encontrado." });
-  return res.json({ message: "Comentário excluído." });
-});
-
 app.get("/api/reports", async (req, res) => {
   const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
   const before = req.query.before;
-  if (search.length > 80 || search.includes("\0") || (before !== undefined && !validCommentId(before))) {
+  if (search.length > 80 || search.includes("\0") || (before !== undefined && !validReportId(before))) {
     return res.status(400).json({ error: "Busca ou página inválida." });
   }
   const result = await pool.query(
@@ -334,7 +289,7 @@ app.post("/api/reports", requireUser, reportLimit, async (req, res) => {
 
 app.patch("/api/reports", requireUser, reportLimit, async (req, res) => {
   const { id, choice } = req.body || {};
-  if (!validCommentId(id) || !["support", "contest"].includes(choice)) {
+  if (!validReportId(id) || !["support", "contest"].includes(choice)) {
     return res.status(400).json({ error: "Relato ou voto inválido." });
   }
   const result = await pool.query(
@@ -354,7 +309,7 @@ app.patch("/api/reports", requireUser, reportLimit, async (req, res) => {
 
 app.delete("/api/reports", requireUser, requireAdmin, async (req, res) => {
   const id = req.body?.id;
-  if (!validCommentId(id)) return res.status(400).json({ error: "Relato inválido." });
+  if (!validReportId(id)) return res.status(400).json({ error: "Relato inválido." });
   const result = await pool.query("DELETE FROM community_reports WHERE id = $1::bigint RETURNING id", [id]);
   if (!result.rowCount) return res.status(404).json({ error: "Relato não encontrado." });
   return res.json({ message: "Relato excluído." });

@@ -91,37 +91,34 @@ export default function Login({ onLogin }) {
   );
 }
 
-export function AdminReset() {
-  const [username, setUsername] = useState("");
+export function AdminReset({ player, busy, onBusyChange, onSuccess, onCancel }) {
   const [password, setPassword] = useState("");
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   async function submit(event) {
     event.preventDefault();
-    setBusy(true);
-    setMessage("");
+    onBusyChange(true);
+    setError("");
     try {
-      const result = await submitAuth("reset-password", { username, password });
-      setMessage(result.message);
-      setPassword("");
+      const result = await submitAuth("reset-password", { id: player.id, password });
+      onSuccess(result.message);
     } catch (err) {
-      setMessage(err.message);
+      setError(err.message);
     } finally {
-      setBusy(false);
+      onBusyChange(false);
     }
   }
 
   return (
-    <div className="vote-card auth-card">
-      <h2>Administração: redefinir senha</h2>
-      <p>Confirme a identidade do jogador antes de alterar a senha.</p>
-      <form className="auth-form" onSubmit={submit}>
-        <label>Usuário<input required value={username} onChange={(event) => setUsername(event.target.value)} /></label>
-        <label>Nova senha<input required type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
-        <button className="btn-primary" disabled={busy}>{busy ? "Aguarde..." : "Redefinir senha"}</button>
-        {message && <p role="status">{message}</p>}
-      </form>
-    </div>
+    <form id={`password-form-${player.id}`} className="admin-inline-form admin-password-form" onSubmit={submit}>
+      <label htmlFor={`password-${player.id}`}>Nova senha para <strong>{player.name}</strong></label>
+      <small>Confirme a identidade do jogador antes de alterar a senha. As sessões dele serão encerradas.</small>
+      <input id={`password-${player.id}`} required minLength={6} type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+      {error && <p className="auth-error" role="alert">{error}</p>}
+      <div className="admin-inline-form-actions">
+        <button type="submit" className="btn-primary" disabled={busy}>{busy ? "Aguarde..." : "Redefinir senha"}</button>
+        <button type="button" className="btn-secondary" disabled={busy} onClick={onCancel}>Cancelar</button>
+      </div>
+    </form>
   );
 }

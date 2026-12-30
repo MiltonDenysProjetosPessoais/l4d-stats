@@ -2,11 +2,12 @@ import { useState, useEffect, useMemo } from "react";
 import "./App.css";
 import Login from "./Login";
 import AdminPanel from "./AdminPanel";
-import Comments from "./Comments";
 import Reports from "./Reports";
 import Home from "./Home";
 import Avatar from "./Avatar";
 import AvatarSettings from "./AvatarSettings";
+import Balance from "./Balance";
+import siteBrand from "./assets/site-brand.webp";
 
 const STATS = ["mira", "cover", "comunicacao", "infectado", "nocao"];
 const STAT_LABELS = {
@@ -22,7 +23,6 @@ const SECTIONS = [
   ["relatos", "Relatos"],
   ["estatisticas", "Estatísticas"],
   ["balanceamento", "Balanceamento"],
-  ["comentarios", "Comentários"],
 ];
 
 function currentSection() {
@@ -253,7 +253,7 @@ function App() {
     return players
       .map((p) => {
         const stats = getPlayerStats(p.name, votes);
-        return { ...p, overall: stats.overall };
+        return { ...p, overall: stats.overall, votesCount: stats.votesCount };
       })
       .filter((p) => selectedForBalance.includes(p.name));
   }, [players, votes, selectedForBalance]);
@@ -284,7 +284,10 @@ function App() {
     <div className="dashboard">
       {/* header */}
       <div className="header">
-        <a className="site-brand" href="#" aria-label="L4D Stats, início"><span aria-hidden="true">4</span> L4D <b>Stats</b></a>
+        <a className="site-brand" href="#" aria-label="L4D Stats, início">
+          <img className="site-brand-mark" src={siteBrand} alt="" />
+          <span className="site-brand-name">L4D <b>Stats</b></span>
+        </a>
         {!authLoading && !user && (
           <button
             type="button"
@@ -299,9 +302,11 @@ function App() {
         {user && (
           <div className="header-account">
             <span>Bem-vindo, <b>{user.username}</b>!</span>
-            <button type="button" className="btn-secondary" aria-expanded={showAvatarSettings} aria-controls="avatar-panel" onClick={() => setShowAvatarSettings((visible) => !visible)}>
-              Minha foto
-            </button>
+            {!user.isAdmin && (
+              <button type="button" className="btn-secondary" aria-expanded={showAvatarSettings} aria-controls="avatar-panel" onClick={() => setShowAvatarSettings((visible) => !visible)}>
+                Minha foto
+              </button>
+            )}
             {user.isAdmin && (
               <button type="button" className="btn-secondary" aria-expanded={showAdmin} aria-controls="admin-panel" onClick={() => setShowAdmin((visible) => !visible)}>
                 Administração
@@ -317,7 +322,7 @@ function App() {
           <Login onLogin={handleLogin} />
         </div>
       )}
-      {user && showAvatarSettings && (
+      {user && !user.isAdmin && showAvatarSettings && (
         <div id="avatar-panel">
           <AvatarSettings user={user} revision={avatarRevision} onChange={() => setAvatarRevision((value) => value + 1)} />
         </div>
@@ -345,84 +350,15 @@ function App() {
 
       {section === "inicio" && <Home user={user} />}
 
-      {/* Balanceamento de times */}
       {section === "balanceamento" && (
-      <div className="balance-section">
-        <h2>⚖️ Balanceamento de Times</h2>
-        <div className="balance-select">
-          <h3>Selecione jogadores para balancear:</h3>
-          <div className="players-grid">
-            {players.map((p) => (
-              <button
-                key={p.name}
-                className={`player-btn ${
-                  selectedForBalance.includes(p.name) ? "selected" : ""
-                }`}
-                onClick={() => {
-                  setSelectedForBalance((prev) =>
-                    prev.includes(p.name)
-                      ? prev.filter((e) => e !== p.name)
-                      : [...prev, p.name]
-                  );
-                }}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-        </div>
-        {/* Tabela de resultado */}
-        {selectedForBalance.length > 0 && (
-          <div className="balance-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>Nome</th>
-                  <th>Time</th>
-                  <th>Overall</th>
-                </tr>
-              </thead>
-              <tbody>
-                {balanced.teamA.map((p) => (
-                  <tr key={p.name}>
-                    <td>{p.name}</td>
-                    <td>Time A</td>
-                    <td>{p.overall.toFixed(2)}</td>
-                  </tr>
-                ))}
-                {balanced.teamB.map((p) => (
-                  <tr key={p.name}>
-                    <td>{p.name}</td>
-                    <td>Time B</td>
-                    <td>{p.overall.toFixed(2)}</td>
-                  </tr>
-                ))}
-                {balanced.reserva && (
-                  <tr key={balanced.reserva.name}>
-                    <td>{balanced.reserva.name}</td>
-                    <td>Reserva</td>
-                    <td>{balanced.reserva.overall.toFixed(2)}</td>
-                  </tr>
-                )}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td colSpan={2}>Soma total do Overall do Time A</td>
-                  <td>{balanced.sumA.toFixed(2)}</td>
-                </tr>
-                <tr>
-                  <td colSpan={2}>Soma total do Overall do Time B</td>
-                  <td>{balanced.sumB.toFixed(2)}</td>
-                </tr>
-                <tr>
-                  <td colSpan={2}>Diferença final entre os times</td>
-                  <td>{Math.abs(balanced.sumA - balanced.sumB).toFixed(2)}</td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        )}
-      </div>
+        <Balance
+          players={players}
+          selected={selectedForBalance}
+          onToggle={(name) => setSelectedForBalance((current) => current.includes(name) ? current.filter((entry) => entry !== name) : [...current, name])}
+          onClear={() => setSelectedForBalance([])}
+          balanced={balanced}
+          avatarRevision={avatarRevision}
+        />
       )}
 
       {section === "estatisticas" && (
@@ -640,7 +576,6 @@ function App() {
       </>
       )}
       {section === "relatos" && <Reports user={user} authLoading={authLoading} />}
-      {section === "comentarios" && <Comments user={user} authLoading={authLoading} />}
     </div>
   );
 }

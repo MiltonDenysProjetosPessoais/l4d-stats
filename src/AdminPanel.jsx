@@ -10,6 +10,7 @@ export default function AdminPanel({ players, userId, onPlayerDeleted, onPlayerR
   const [username, setUsername] = useState("");
   const [avatarEditingId, setAvatarEditingId] = useState(null);
   const [avatarFile, setAvatarFile] = useState(null);
+  const [passwordEditingId, setPasswordEditingId] = useState(null);
 
   async function rename(event, player) {
     event.preventDefault();
@@ -130,31 +131,40 @@ export default function AdminPanel({ players, userId, onPlayerDeleted, onPlayerR
                   <button type="button" className="btn-secondary" disabled={busy} onClick={() => removeAvatar(player)}>
                     Remover foto
                   </button>
+                  <button type="button" className="btn-secondary" disabled={busy} aria-expanded={passwordEditingId === player.id} aria-controls={passwordEditingId === player.id ? `password-form-${player.id}` : undefined} onClick={() => { setPasswordEditingId(passwordEditingId === player.id ? null : player.id); setMessage(""); }}>
+                    Redefinir senha
+                  </button>
                   <button type="button" className="btn-danger" disabled={busy} onClick={() => removePlayer(player)}>
                     Excluir
                   </button>
                 </div>
               )}
               {avatarEditingId === player.id && (
-                <form id={`avatar-form-${player.id}`} className="admin-avatar-form" onSubmit={(event) => saveAvatar(event, player)}>
+                <form id={`avatar-form-${player.id}`} className="admin-inline-form" onSubmit={(event) => saveAvatar(event, player)}>
                   <label htmlFor={`avatar-file-${player.id}`}>Foto de {player.name}</label>
                   <input id={`avatar-file-${player.id}`} type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => setAvatarFile(event.target.files[0] || null)} />
                   <small>JPG, PNG ou WebP de até 3 MB. A foto será pública.</small>
-                  <div className="admin-avatar-form-actions">
+                  <div className="admin-inline-form-actions">
                     <button type="submit" className="btn-primary" disabled={busy || !avatarFile}>Salvar foto</button>
                     <button type="button" className="btn-secondary" disabled={busy} onClick={() => { setAvatarEditingId(null); setAvatarFile(null); }}>Cancelar</button>
                   </div>
                 </form>
+              )}
+              {passwordEditingId === player.id && (
+                <AdminReset
+                  key={player.id}
+                  player={player}
+                  busy={busy}
+                  onBusyChange={setBusy}
+                  onSuccess={(result) => { setPasswordEditingId(null); setMessage(`${player.name}: ${result}`); }}
+                  onCancel={() => setPasswordEditingId(null)}
+                />
               )}
             </li>
           ))}
         </ul>
         {message && <p role="status">{message}</p>}
       </div>
-      </details>
-      <details className="disclosure">
-        <summary>Redefinir senha</summary>
-        <AdminReset />
       </details>
     </section>
   );

@@ -16,7 +16,13 @@ export default defineConfig(({ mode }) => {
         async configureServer(server) {
           const { default: app } = await import('./server/app.js')
           server.middlewares.use((req, res, next) => {
-            if (/^\/api\/(auth|avatar|comments|player|reports|vote)(\?|$)/.test(req.url)) return app(req, res, next)
+            if (/^\/api\/(auth|avatar|comments|player|reports|vote)(\?|$)/.test(req.url)) {
+              return app(req, res, (error) => {
+                if (error) return next(error)
+                res.writeHead(404, { 'Content-Type': 'application/json' })
+                res.end(JSON.stringify({ error: 'Rota não encontrada.' }))
+              })
+            }
             next()
           })
         },

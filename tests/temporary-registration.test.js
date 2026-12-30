@@ -5,6 +5,7 @@ import process from "node:process";
 import test from "node:test";
 import pg from "pg";
 import sharp from "sharp";
+import bcrypt from "bcryptjs";
 import { emailService } from "../server/email.js";
 import { beginRegistration, confirmRegistration, notifyNewPlayer } from "../server/registration.js";
 
@@ -122,15 +123,14 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
       { email: "second@example.test", username: "terceiro" },
     ]);
 
-    const commentRequest = (body, sessionCookie = cookie) => fetch(`${base}/api/comments`, {
-      method: "POST",
-      headers: { ...headers, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
-      body: JSON.stringify(body),
-    });
-    assert.equal((await commentRequest({ content: "Olá" }, "")).status, 401);
-    assert.equal((await commentRequest({ content: "   " })).status, 400);
-    assert.equal((await commentRequest({ content: "x".repeat(1001) })).status, 400);
-    assert.equal((await commentRequest({ content: "a\0b" })).status, 400);
+    await client.query("INSERT INTO comments (author_id, content) VALUES ($1, $2)", [first.user.id, "Comentário preservado"]);
+    assert.equal((await fetch(`${base}/api/comments`)).status, 404);
+    assert.equal((await fetch(`${base}/api/comments`, {
+      method: "POST", headers: { ...headers, Cookie: cookie }, body: JSON.stringify({ content: "teste" }),
+    })).status, 404);
+    assert.equal((await fetch(`${base}/api/comments`, {
+      method: "DELETE", headers: { ...headers, Cookie: cookie }, body: JSON.stringify({ id: "1" }),
+    })).status, 404);
     const login = await fetch(`${base}/api/auth?action=login`, {
       method: "POST", headers,
       body: JSON.stringify({ username: "primeiro", password: "123456" }),
@@ -175,18 +175,6 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     assert.equal((await avatarDelete()).status, 200);
     assert.equal((await fetch(avatarUrl)).status, 404);
     assert.equal((await avatarUpload(png)).status, 200);
-    const posted = await commentRequest({ content: "  Olá a todos!  ", author: "falso" });
-    assert.equal(posted.status, 201);
-    const comment = await posted.json();
-    assert.equal(comment.author, "terceiro");
-    assert.equal(comment.content, "Olá a todos!");
-    const publicResponse = await fetch(`${base}/api/comments`);
-    const publicComments = await publicResponse.json();
-    assert.equal(publicResponse.status, 200);
-    assert.equal(publicComments.comments[0].content, "Olá a todos!");
-    assert.equal(publicComments.comments[0].author, "terceiro");
-    assert.equal((await fetch(`${base}/api/comments?before=9999999999999999999`)).status, 400);
-
     await client.query("UPDATE auth_users SET is_admin = true WHERE username = $1", ["terceiro"]);
     assert.equal((await avatarDelete(first.user.id, cookie)).status, 200);
     assert.equal((await fetch(avatarUrl)).status, 404);
@@ -199,23 +187,6 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     const adminAvatarUrl = `${base}/api/avatar?id=${encodeURIComponent(adminId)}`;
     assert.equal((await fetch(adminAvatarUrl)).status, 404);
     assert.equal((await fetch(adminAvatarUrl, { headers: { Cookie: cookie } })).status, 200);
-    assert.equal((await (await fetch(`${base}/api/comments`)).json()).comments[0].author, "Administrador");
-    const deleteComment = (sessionCookie) => fetch(`${base}/api/comments`, {
-      method: "DELETE", headers: { ...headers, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
-      body: JSON.stringify({ id: comment.id }),
-    });
-    assert.equal((await deleteComment("")).status, 401);
-    assert.equal((await deleteComment(playerCookie)).status, 403);
-    const adminComment = await commentRequest({ content: "Remover este comentário" });
-    const adminCommentBody = await adminComment.json();
-    assert.equal(adminCommentBody.author, "Administrador");
-    const deleteAdminComment = await fetch(`${base}/api/comments`, {
-      method: "DELETE", headers: { ...headers, Cookie: cookie },
-      body: JSON.stringify({ id: adminCommentBody.id }),
-    });
-    assert.equal(deleteAdminComment.status, 200);
-    assert.equal((await deleteAdminComment.json()).message, "Comentário excluído.");
-
     const reportRequest = (method, body, sessionCookie = playerCookie) => fetch(`${base}/api/reports`, {
       method, headers: { ...headers, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
       body: JSON.stringify(body),
@@ -263,19 +234,23 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     assert.equal((await client.query("SELECT name FROM players WHERE id = $1", [second.user.id])).rows[0].name, "renomeado");
     assert.equal((await client.query("SELECT player FROM votes WHERE voter = $1", [first.user.id])).rows[0].player, "renomeado");
     assert.equal((await client.query("SELECT voter_name FROM votes WHERE voter = $1", [second.user.id])).rows[0].voter_name, "renomeado");
-    await client.query(
-      "INSERT INTO comments (author_id, content) SELECT $1, 'teste' FROM generate_series(1, 51)",
-      [first.user.id],
-    );
-    const page = await (await fetch(`${base}/api/comments`)).json();
-    assert.equal(page.comments.length, 50);
-    assert.equal(page.hasMore, true);
-    const remaining = await (await fetch(`${base}/api/comments?before=${page.comments.at(-1).id}`)).json();
-    assert.equal(remaining.comments.length, 2);
-    assert.equal(remaining.hasMore, false);
-    await client.query("DELETE FROM auth_users WHERE username = $1", ["terceiro"]);
-    const deletedAuthor = await (await fetch(`${base}/api/comments?before=${page.comments.at(-1).id}`)).json();
-    assert.equal(deletedAuthor.comments.at(-1).author, "Conta excluída");
+    const resetPassword = (body, sessionCookie = cookie) => fetch(`${base}/api/auth?action=reset-password`, {
+      method: "POST", headers: { ...headers, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
+      body: JSON.stringify(body),
+    });
+    const resetBody = { id: first.user.id, username: "renomeado", password: "nova-senha-123" };
+    assert.equal((await resetPassword(resetBody, "")).status, 403);
+    assert.equal((await resetPassword(resetBody, playerCookie)).status, 403);
+    assert.equal((await resetPassword({ ...resetBody, id: "" })).status, 400);
+    assert.equal((await resetPassword({ ...resetBody, id: "inexistente" })).status, 404);
+    assert.equal((await resetPassword(resetBody)).status, 200);
+    const usersAfterReset = await client.query("SELECT id, password_hash FROM auth_users WHERE id = ANY($1::text[])", [[first.user.id, second.user.id]]);
+    assert.equal(await bcrypt.compare("nova-senha-123", usersAfterReset.rows.find((row) => row.id === first.user.id).password_hash), true);
+    assert.equal(await bcrypt.compare("nova-senha-123", usersAfterReset.rows.find((row) => row.id === second.user.id).password_hash), false);
+    assert.equal((await (await fetch(`${base}/api/auth`, { headers: { Cookie: playerCookie } })).json()).user, null);
+    assert.equal((await resetPassword({ username: "renomeado", password: "outra-senha-123" })).status, 200);
+    const storedComments = await client.query("SELECT content FROM comments");
+    assert.deepEqual(storedComments.rows.map((row) => row.content), ["Comentário preservado"]);
   } finally {
     emailService.confirmation = originalConfirmation;
     emailService.newPlayer = originalNotification;

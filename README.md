@@ -4,9 +4,8 @@ Aplicação React/Vite para avaliar jogadores e balancear times. O cadastro exig
 usuário, senha de pelo menos 6 caracteres e um e-mail único confirmado. Não há
 recuperação automática de senha.
 
-A página inicial apresenta atalhos públicos para ranking, jogadores e relatos;
-balanceamento e comentários também ficam disponíveis. Para votar, comentar ou
-registrar relatos é necessário entrar na conta.
+A página inicial apresenta atalhos públicos para ranking, jogadores, relatos e
+balanceamento. Para votar ou registrar relatos é necessário entrar na conta.
 
 ## Desenvolvimento
 
@@ -31,11 +30,11 @@ Jogadores autenticados podem adicionar, trocar ou remover uma foto de perfil
 pública pelo botão "Minha foto". São aceitos arquivos JPG, PNG ou WebP de até
 3 MB; a imagem é recortada, reduzida e armazenada no banco sem metadados. Sem
 foto, o ranking exibe a inicial do nome. Administradores podem adicionar,
-trocar ou remover fotos dos jogadores na área administrativa.
+trocar ou remover fotos dos jogadores na área administrativa, mas não possuem
+a opção de foto no próprio perfil.
 
-A seção geral de comentários é pública para leitura; apenas contas autenticadas
-podem publicar. Comentários de administradores aparecem como "Administrador".
-Se uma conta for excluída, seus comentários permanecem sem identificar o autor.
+A seção de comentários foi removida. A tabela e os comentários já existentes
+em bancos antigos não são apagados pela migração.
 
 Relatos da comunidade são públicos, mas indicam apenas suspeitas não verificadas.
 Contas autenticadas podem registrar um relato por SteamID64 (17 dígitos) e votar
@@ -62,13 +61,12 @@ UPDATE auth_users SET is_admin = true WHERE username = 'seu_usuario';
 ```
 
 Recarregue o site para ver a área administrativa. O administrador pode definir
-uma nova senha para uma conta; as sessões anteriores dessa conta são encerradas.
+uma nova senha pelo botão junto ao jogador; as sessões anteriores dessa conta são encerradas.
 Como não há e-mail, confirme a identidade do jogador antes de redefinir a senha.
 Na área administrativa também é possível excluir um jogador: após confirmação,
 sua conta, sessões e votos feitos ou recebidos são removidos. Um administrador
 não pode excluir a própria conta nessa tela.
-Administradores também podem alterar o nome dos jogadores, preservando seus votos,
-e excluir comentários.
+Administradores também podem alterar o nome dos jogadores, preservando seus votos.
 
 ## Implantação
 

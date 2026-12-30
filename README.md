@@ -23,11 +23,14 @@ Administradores não aparecem como jogadores, não votam e não podem ser votado
 Os votos anteriores à promoção ficam ocultos enquanto a conta for administradora,
 sem serem apagados.
 
+A seção geral de comentários é pública para leitura; apenas contas autenticadas
+podem publicar. Comentários de administradores aparecem como "Administrador".
+Se uma conta for excluída, seus comentários permanecem sem identificar o autor.
+
 O cadastro só é concluído após informar o código enviado por e-mail, válido por
-15 minutos. Cada endereço pode ser usado por uma conta. Durante o cadastro o
-usuário escolhe se quer receber avisos de novos jogadores e pode alterar essa
-preferência no cabeçalho depois de entrar. Contas antigas sem e-mail continuam
-existindo e não recebem avisos; não são apagadas automaticamente.
+15 minutos. Cada endereço pode ser usado por uma conta. Todas as contas com
+e-mail confirmado recebem avisos de novos jogadores. Contas antigas sem e-mail
+confirmado continuam existindo e não recebem avisos; não são apagadas automaticamente.
 
 Os avisos de novo jogador são enviados após a confirmação do cadastro. Se algum
 envio falhar, o novo usuário verá um aviso e o erro será registrado no servidor;
@@ -49,6 +52,8 @@ Como não há e-mail, confirme a identidade do jogador antes de redefinir a senh
 Na área administrativa também é possível excluir um jogador: após confirmação,
 sua conta, sessões e votos feitos ou recebidos são removidos. Um administrador
 não pode excluir a própria conta nessa tela.
+Administradores também podem alterar o nome dos jogadores, preservando seus votos,
+e excluir comentários.
 
 ## Implantação
 

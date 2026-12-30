@@ -32,7 +32,7 @@ test("cadastro pendente não cria conta antes da confirmação", async () => {
   emailService.confirmation = async (email, code) => sent.push({ email, code });
   try {
     const result = await beginRegistration({ connect: async () => client }, secret, {
-      username: "teste", email: "test@example.com", password: "123456", notifications: true,
+      username: "teste", email: "test@example.com", password: "123456",
     });
     assert.equal(result.status, 200);
     assert.equal(sent.length, 1);
@@ -74,7 +74,6 @@ test("código correto cria conta e jogador, e código expirado não cria", async
             rows: [{
               active, attempts: 0, code_digest: codeDigest(secret, "id", "12345678"),
               username: "teste", email: "test@example.com", password_hash: "hash",
-              email_notifications: true,
             }],
           };
         }
@@ -96,7 +95,7 @@ test("avisos são enviados apenas aos destinatários retornados pelo banco", asy
   try {
     const pool = {
       async query(sql, params) {
-        assert.match(sql, /email_notifications = true/);
+        assert.doesNotMatch(sql, /email_notifications/);
         assert.match(sql, /email_verified_at IS NOT NULL/);
         assert.deepEqual(params, ["new-user"]);
         return { rows: [{ email: "opted@example.com" }] };

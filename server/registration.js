@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { codeDigest, codeMatches, emailService, verificationCode } from "./email.js";
 
-export async function beginRegistration(pool, secret, { username, email, password, notifications }) {
+export async function beginRegistration(pool, secret, { username, email, password }) {
   const id = randomUUID();
   const code = verificationCode();
   const passwordHash = await bcrypt.hash(password, 12);
@@ -21,9 +21,9 @@ export async function beginRegistration(pool, secret, { username, email, passwor
     }
     await client.query(
       `INSERT INTO auth_pending_registrations
-       (id, username, email, password_hash, code_digest, email_notifications, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, NOW() + INTERVAL '15 minutes')`,
-      [id, username, email, passwordHash, codeDigest(secret, id, code), notifications],
+       (id, username, email, password_hash, code_digest, expires_at)
+       VALUES ($1, $2, $3, $4, $5, NOW() + INTERVAL '15 minutes')`,
+      [id, username, email, passwordHash, codeDigest(secret, id, code)],
     );
     await client.query("COMMIT");
   } catch (error) {
@@ -72,12 +72,11 @@ export async function confirmRegistration(pool, secret, id, code) {
       username: pending.username,
       isAdmin: false,
       emailVerified: true,
-      emailNotifications: pending.email_notifications,
     };
     await client.query(
-      `INSERT INTO auth_users (id, username, password_hash, email, email_verified_at, email_notifications)
-       VALUES ($1, $2, $3, $4, NOW(), $5)`,
-      [user.id, user.username, pending.password_hash, pending.email, user.emailNotifications],
+      `INSERT INTO auth_users (id, username, password_hash, email, email_verified_at)
+       VALUES ($1, $2, $3, $4, NOW())`,
+      [user.id, user.username, pending.password_hash, pending.email],
     );
     await client.query("INSERT INTO players (id, name, created_at) VALUES ($1, $2, NOW())", [user.id, user.username]);
     await client.query("DELETE FROM auth_pending_registrations WHERE id = $1", [id]);
@@ -95,7 +94,7 @@ export async function confirmRegistration(pool, secret, id, code) {
 export async function notifyNewPlayer(pool, user) {
   const recipients = await pool.query(
     `SELECT email FROM auth_users
-     WHERE id <> $1 AND email_verified_at IS NOT NULL AND email_notifications = true`,
+     WHERE id <> $1 AND email_verified_at IS NOT NULL`,
     [user.id],
   );
   let failures = 0;

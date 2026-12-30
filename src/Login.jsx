@@ -16,7 +16,6 @@ export default function Login({ onLogin }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [email, setEmail] = useState("");
-  const [notifications, setNotifications] = useState(false);
   const [registrationId, setRegistrationId] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
@@ -31,7 +30,7 @@ export default function Login({ onLogin }) {
         const result = await submitAuth("verify-email", { registrationId, code });
         onLogin(result.user, result.warning);
       } else if (registering) {
-        const result = await submitAuth("register", { username, password, email, notifications });
+        const result = await submitAuth("register", { username, password, email });
         setPassword("");
         setRegistrationId(result.registrationId);
       } else {
@@ -77,10 +76,7 @@ export default function Login({ onLogin }) {
             {registering && (
               <>
                 <small>Usuário: 2 a 32 letras, números ou _. Senha: pelo menos 6 caracteres.</small>
-                <label className="notification-choice">
-                  <input type="checkbox" checked={notifications} onChange={(event) => setNotifications(event.target.checked)} />
-                  Quero receber avisos quando novos jogadores entrarem.
-                </label>
+                <small>Você receberá avisos por e-mail quando novos jogadores entrarem.</small>
               </>
             )}
           </>

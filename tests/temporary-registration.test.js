@@ -31,6 +31,16 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     )`);
     await client.query("CREATE UNIQUE INDEX temp_test_email_unique ON auth_users (lower(email)) WHERE email IS NOT NULL");
     await client.query("CREATE TEMP TABLE players (id text PRIMARY KEY, name text NOT NULL UNIQUE, created_at timestamptz)");
+    await client.query(`CREATE TEMP TABLE votes (
+      id bigserial PRIMARY KEY, voter text, voter_name text, player text,
+      mira integer, cover integer, comunicacao integer, infectado integer, nocao integer,
+      created_at timestamptz DEFAULT now()
+    )`);
+    await client.query(`CREATE TEMP TABLE comments (
+      id bigserial PRIMARY KEY, author_id text REFERENCES auth_users(id) ON DELETE SET NULL,
+      content text NOT NULL CHECK (char_length(content) BETWEEN 1 AND 1000),
+      created_at timestamptz NOT NULL DEFAULT now()
+    )`);
     await client.query(`CREATE TEMP TABLE auth_pending_registrations (
       id text PRIMARY KEY, username text NOT NULL UNIQUE, email text NOT NULL UNIQUE,
       password_hash text NOT NULL, code_digest text NOT NULL,
@@ -44,7 +54,7 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     const secret = "temporary-test-secret-at-least-32-characters";
 
     const pending = await beginRegistration(pool, secret, {
-      username: "primeiro", email: "first@example.test", password: "123456", notifications: true,
+      username: "primeiro", email: "first@example.test", password: "123456",
     });
     assert.equal(pending.status, 200);
     assert.equal((await client.query("SELECT count(*)::int AS n FROM auth_users")).rows[0].n, 0);
@@ -52,12 +62,17 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     const first = await confirmRegistration(pool, secret, pending.registrationId, confirmations.get("first@example.test"));
     assert.equal(first.status, 201);
     assert.equal((await client.query("SELECT count(*)::int AS n FROM players")).rows[0].n, 1);
+    assert.equal((await client.query("SELECT email_notifications FROM auth_users WHERE id = $1", [first.user.id])).rows[0].email_notifications, false);
+    await client.query(
+      "INSERT INTO auth_users (id, username, password_hash, email) VALUES ($1, $2, $3, $4)",
+      ["unverified", "semconfirmacao", "hash", "unverified@example.test"],
+    );
     assert.equal((await beginRegistration(pool, secret, {
-      username: "outro", email: "first@example.test", password: "123456", notifications: false,
+      username: "outro", email: "first@example.test", password: "123456",
     })).status, 409);
 
     const next = await beginRegistration(pool, secret, {
-      username: "segundo", email: "second@example.test", password: "123456", notifications: false,
+      username: "segundo", email: "second@example.test", password: "123456",
     });
     const second = await confirmRegistration(pool, secret, next.registrationId, confirmations.get("second@example.test"));
     assert.equal(second.status, 201);
@@ -77,7 +92,7 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     const headers = { Origin: "http://localhost:5173", "Content-Type": "application/json" };
     const register = await fetch(`${base}/api/auth?action=register`, {
       method: "POST", headers,
-      body: JSON.stringify({ username: "terceiro", email: "third@example.test", password: "123456", notifications: true }),
+      body: JSON.stringify({ username: "terceiro", email: "third@example.test", password: "123456" }),
     });
     assert.equal(register.status, 200);
     const registration = await register.json();
@@ -90,11 +105,89 @@ test("confirmação e avisos com tabelas temporárias isoladas", { skip: !proces
     assert.equal((await verify.json()).user.emailVerified, true);
     const cookie = verify.headers.get("set-cookie")?.split(";")[0];
     assert.ok(cookie);
-    const preference = await fetch(`${base}/api/auth?action=notification-preference`, {
-      method: "POST", headers: { ...headers, Cookie: cookie }, body: JSON.stringify({ enabled: false }),
+    assert.deepEqual(notifications.slice(1).sort((a, b) => a.email.localeCompare(b.email)), [
+      { email: "first@example.test", username: "terceiro" },
+      { email: "second@example.test", username: "terceiro" },
+    ]);
+
+    const commentRequest = (body, sessionCookie = cookie) => fetch(`${base}/api/comments`, {
+      method: "POST",
+      headers: { ...headers, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
+      body: JSON.stringify(body),
     });
-    assert.equal(preference.status, 200);
-    assert.equal((await preference.json()).emailNotifications, false);
+    assert.equal((await commentRequest({ content: "Olá" }, "")).status, 401);
+    assert.equal((await commentRequest({ content: "   " })).status, 400);
+    assert.equal((await commentRequest({ content: "x".repeat(1001) })).status, 400);
+    assert.equal((await commentRequest({ content: "a\0b" })).status, 400);
+    const login = await fetch(`${base}/api/auth?action=login`, {
+      method: "POST", headers,
+      body: JSON.stringify({ username: "primeiro", password: "123456" }),
+    });
+    assert.equal(login.status, 200);
+    const playerCookie = login.headers.get("set-cookie")?.split(";")[0];
+    assert.ok(playerCookie);
+    const posted = await commentRequest({ content: "  Olá a todos!  ", author: "falso" });
+    assert.equal(posted.status, 201);
+    const comment = await posted.json();
+    assert.equal(comment.author, "terceiro");
+    assert.equal(comment.content, "Olá a todos!");
+    const publicResponse = await fetch(`${base}/api/comments`);
+    const publicComments = await publicResponse.json();
+    assert.equal(publicResponse.status, 200);
+    assert.equal(publicComments.comments[0].content, "Olá a todos!");
+    assert.equal(publicComments.comments[0].author, "terceiro");
+    assert.equal((await fetch(`${base}/api/comments?before=9999999999999999999`)).status, 400);
+
+    await client.query("UPDATE auth_users SET is_admin = true WHERE username = $1", ["terceiro"]);
+    assert.equal((await (await fetch(`${base}/api/comments`)).json()).comments[0].author, "Administrador");
+    const deleteComment = (sessionCookie) => fetch(`${base}/api/comments`, {
+      method: "DELETE", headers: { ...headers, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
+      body: JSON.stringify({ id: comment.id }),
+    });
+    assert.equal((await deleteComment("")).status, 401);
+    assert.equal((await deleteComment(playerCookie)).status, 403);
+    const adminComment = await commentRequest({ content: "Remover este comentário" });
+    const adminCommentBody = await adminComment.json();
+    assert.equal(adminCommentBody.author, "Administrador");
+    const deleteAdminComment = await fetch(`${base}/api/comments`, {
+      method: "DELETE", headers: { ...headers, Cookie: cookie },
+      body: JSON.stringify({ id: adminCommentBody.id }),
+    });
+    assert.equal(deleteAdminComment.status, 200);
+    assert.equal((await deleteAdminComment.json()).message, "Comentário excluído.");
+
+    await client.query(
+      "INSERT INTO votes (voter, voter_name, player) VALUES ($1, $2, $3), ($4, $3, $2)",
+      [first.user.id, "primeiro", "segundo", second.user.id],
+    );
+    const rename = (sessionCookie, username = "renomeado") => fetch(`${base}/api/player`, {
+      method: "PATCH", headers: { ...headers, ...(sessionCookie ? { Cookie: sessionCookie } : {}) },
+      body: JSON.stringify({ id: second.user.id, username }),
+    });
+    assert.equal((await rename("")).status, 401);
+    assert.equal((await rename(playerCookie)).status, 403);
+    assert.equal((await rename(cookie, "primeiro")).status, 409);
+    assert.equal((await rename(cookie, "a")).status, 400);
+    const renamed = await rename(cookie, "RENOMEADO");
+    assert.equal(renamed.status, 200);
+    assert.equal((await renamed.json()).player.name, "renomeado");
+    assert.equal((await client.query("SELECT username FROM auth_users WHERE id = $1", [second.user.id])).rows[0].username, "renomeado");
+    assert.equal((await client.query("SELECT name FROM players WHERE id = $1", [second.user.id])).rows[0].name, "renomeado");
+    assert.equal((await client.query("SELECT player FROM votes WHERE voter = $1", [first.user.id])).rows[0].player, "renomeado");
+    assert.equal((await client.query("SELECT voter_name FROM votes WHERE voter = $1", [second.user.id])).rows[0].voter_name, "renomeado");
+    await client.query(
+      "INSERT INTO comments (author_id, content) SELECT $1, 'teste' FROM generate_series(1, 51)",
+      [first.user.id],
+    );
+    const page = await (await fetch(`${base}/api/comments`)).json();
+    assert.equal(page.comments.length, 50);
+    assert.equal(page.hasMore, true);
+    const remaining = await (await fetch(`${base}/api/comments?before=${page.comments.at(-1).id}`)).json();
+    assert.equal(remaining.comments.length, 2);
+    assert.equal(remaining.hasMore, false);
+    await client.query("DELETE FROM auth_users WHERE username = $1", ["terceiro"]);
+    const deletedAuthor = await (await fetch(`${base}/api/comments?before=${page.comments.at(-1).id}`)).json();
+    assert.equal(deletedAuthor.comments.at(-1).author, "Conta excluída");
   } finally {
     emailService.confirmation = originalConfirmation;
     emailService.newPlayer = originalNotification;

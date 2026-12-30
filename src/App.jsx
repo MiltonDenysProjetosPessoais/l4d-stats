@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import "./App.css";
 import Login from "./Login";
 import AdminPanel from "./AdminPanel";
+import Comments from "./Comments";
 
 const STATS = ["mira", "cover", "comunicacao", "infectado", "nocao"];
 
@@ -112,27 +113,27 @@ function App() {
     }
   }
 
-  async function toggleNotifications() {
-    try {
-      const response = await fetch("/api/auth?action=notification-preference", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: !user.emailNotifications }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Não foi possível alterar os avisos.");
-      setUser((current) => current ? { ...current, emailNotifications: result.emailNotifications } : current);
-      setLoadError("");
-    } catch (error) {
-      setLoadError(error.message);
-    }
-  }
-
   async function handlePlayerDeleted(player) {
     setPlayers((current) => current.filter((entry) => entry.id !== player.id));
     setVotes((current) => current.filter((vote) => vote.voter !== player.id && vote.player !== player.name));
     setSelectedName((current) => current === player.name ? null : current);
     setSelectedForBalance((current) => current.filter((name) => name !== player.name));
+    try {
+      await Promise.all([loadPlayers(), loadVotes()]);
+    } catch (error) {
+      setLoadError(error.message);
+    }
+  }
+
+  async function handlePlayerRenamed(previous, updated) {
+    setPlayers((current) => current.map((player) => player.id === updated.id ? { ...player, name: updated.name } : player));
+    setSelectedName((current) => current === previous.name ? updated.name : current);
+    setSelectedForBalance((current) => current.map((name) => name === previous.name ? updated.name : name));
+    setVotes((current) => current.map((vote) => ({
+      ...vote,
+      player: vote.player === previous.name ? updated.name : vote.player,
+      voter_name: vote.voter === updated.id ? updated.name : vote.voter_name,
+    })));
     try {
       await Promise.all([loadPlayers(), loadVotes()]);
     } catch (error) {
@@ -261,11 +262,6 @@ function App() {
         {user && (
           <div className="header-account">
             <span>Bem-vindo, <b>{user.username}</b>!</span>
-            {user.emailVerified && (
-              <button type="button" className="btn-secondary" aria-pressed={user.emailNotifications} onClick={toggleNotifications}>
-                Avisos: {user.emailNotifications ? "ativados" : "desativados"}
-              </button>
-            )}
             {user.isAdmin && (
               <button type="button" className="btn-secondary" aria-expanded={showAdmin} aria-controls="admin-panel" onClick={() => setShowAdmin((visible) => !visible)}>
                 Administração
@@ -283,7 +279,7 @@ function App() {
       )}
       {user?.isAdmin && (
         <div id="admin-panel" hidden={!showAdmin}>
-          <AdminPanel players={players} userId={user.id} onPlayerDeleted={handlePlayerDeleted} />
+          <AdminPanel players={players} userId={user.id} onPlayerDeleted={handlePlayerDeleted} onPlayerRenamed={handlePlayerRenamed} />
         </div>
       )}
 
@@ -541,6 +537,8 @@ function App() {
           )}
         </div>
       </div>
+
+      <Comments user={user} authLoading={authLoading} />
 
       {/* Log de quem já votou (admin ou todos) */}
       <div className="vote-log">

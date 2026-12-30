@@ -46,10 +46,10 @@ test("cadastro, autenticação, votação e redefinição no banco de teste", as
     };
   }
 
-  async function register(username, email, password, wantsNotifications = false) {
+  async function register(username, email, password) {
     const pending = await request("/api/auth?action=register", {
       method: "POST",
-      body: { username, email, password, notifications: wantsNotifications },
+      body: { username, email, password },
     });
     assert.equal(pending.status, 200, JSON.stringify(pending.body));
     assert.ok(!(await request("/api/player")).body.some((player) => player.name === username));
@@ -88,7 +88,7 @@ test("cadastro, autenticação, votação e redefinição no banco de teste", as
     })).status, 400);
     const emailA = `testa_${suffix}@example.test`;
     const emailB = `testb_${suffix}@example.test`;
-    const registerA = await register(names[0], emailA, "123456", true);
+    const registerA = await register(names[0], emailA, "123456");
     ids.push(registerA.body.user.id);
     assert.equal((await request("/api/auth?action=login", {
       method: "POST", body: { username: names[0].toUpperCase(), password: "123456" },
@@ -97,21 +97,15 @@ test("cadastro, autenticação, votação e redefinição no banco de teste", as
     ids.push(registerB.body.user.id);
     assert.ok(notifications.some((entry) => entry.email === emailA && entry.username === names[1]));
     assert.ok(!notifications.some((entry) => entry.email === emailB));
-    assert.equal((await request("/api/auth?action=notification-preference", {
-      method: "POST", cookie: registerB.cookie, body: { enabled: true },
-    })).body.emailNotifications, true);
-    assert.equal((await request("/api/auth?action=notification-preference", {
-      method: "POST", cookie: registerB.cookie, body: { enabled: false },
-    })).body.emailNotifications, false);
     await pool.query("INSERT INTO players (id, name) VALUES ($1, $2)", [legacyId, legacyName]);
     const playerList = await request("/api/player");
     assert.ok(playerList.body.some((player) => player.id === ids[0] && player.name === names[0]));
     assert.ok(!playerList.body.some((player) => player.id === legacyId));
     assert.equal((await request("/api/auth?action=register", {
-      method: "POST", body: { username: names[0].toUpperCase(), email: emailA, password: "senha-teste-123", notifications: false },
+      method: "POST", body: { username: names[0].toUpperCase(), email: emailA, password: "senha-teste-123" },
     })).status, 409);
     assert.equal((await request("/api/auth?action=register", {
-      method: "POST", body: { username: `different_${suffix}`, email: emailA.toUpperCase(), password: "senha-teste-123", notifications: false },
+      method: "POST", body: { username: `different_${suffix}`, email: emailA.toUpperCase(), password: "senha-teste-123" },
     })).status, 409);
 
     const scores = { mira: 3, cover: 3, comunicacao: 3, infectado: 3, nocao: 3 };

@@ -57,7 +57,7 @@ export const emailService = {
         from: process.env.SMTP_USER,
         to: email,
         subject: "Novo jogador no L4D Stats",
-        text: `${username} entrou no L4D Stats! Acesse o site para avaliar o novo jogador.\n\nVocê pode desativar estes avisos nas configurações da sua conta.`,
+        text: `${username} entrou no L4D Stats! Acesse o site para avaliar o novo jogador.`,
       });
     } finally {
       transport.close();

@@ -83,20 +83,74 @@
   color: #fff;
 }
 
-.auth-form .notification-choice {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.auth-form .notification-choice input {
-  width: auto;
-  margin-top: 4px;
-}
-
 .auth-error {
   color: #ff9a9a;
   text-align: center;
+}
+
+.comments-section {
+  width: 100%;
+  max-width: 1400px;
+  margin: 20px auto;
+}
+
+.comments-heading, .comments-actions, .comment-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.comments-heading h2 {
+  margin: 0;
+}
+
+.comments-form {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.comments-form textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 10px;
+  border: 1px solid rgba(102, 126, 234, 0.4);
+  border-radius: 6px;
+  background: #1a1a2e;
+  color: #fff;
+  font: inherit;
+}
+
+.comments-list {
+  list-style: none;
+  padding: 0;
+}
+
+.comments-list li {
+  padding: 12px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.comments-list p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 8px 0 0;
+}
+
+.comment-meta strong {
+  color: #b6aaff;
+  overflow-wrap: anywhere;
+}
+
+.comment-meta time {
+  color: #aaa;
+  font-size: 0.85rem;
+}
+
+.comment-delete {
+  margin-top: 10px;
 }
 
 .admin-panel {
@@ -126,6 +180,24 @@
 
 .admin-player-list span {
   overflow-wrap: anywhere;
+}
+
+.admin-player-actions, .admin-rename-form {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-rename-form input {
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px;
+  border: 1px solid rgba(102, 126, 234, 0.4);
+  border-radius: 6px;
+  background: #1a1a2e;
+  color: #fff;
 }
 
 .header-right {

@@ -9,9 +9,15 @@ CREATE TABLE IF NOT EXISTS auth_users (
 
 ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS email text;
 ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz;
-ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS email_notifications boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS auth_users_email_unique
   ON auth_users (lower(email)) WHERE email IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS comments (
+  id bigserial PRIMARY KEY,
+  author_id text REFERENCES auth_users(id) ON DELETE SET NULL,
+  content text NOT NULL CHECK (char_length(content) BETWEEN 1 AND 1000),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS auth_pending_registrations (
   id text PRIMARY KEY,
@@ -19,7 +25,6 @@ CREATE TABLE IF NOT EXISTS auth_pending_registrations (
   email text NOT NULL UNIQUE,
   password_hash text NOT NULL,
   code_digest text NOT NULL,
-  email_notifications boolean NOT NULL DEFAULT false,
   attempts integer NOT NULL DEFAULT 0,
   expires_at timestamptz NOT NULL
 );
